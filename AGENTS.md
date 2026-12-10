@@ -116,7 +116,9 @@ database schema through Flyway according to the configured Spring Modulith versi
 PostgreSQL generates independent entity primary keys using its native `UUID` type and `DEFAULT uuidv7()`. Use
 `java.util.UUID` in Java.
 
-- Independent keys: `app_user`, `exam_type`, `exam_schema`, `exam_definition`, `exam_record`, and `exam_result`.
+- Independent keys: `app_user`, `exam_type`, `exam_schema`, `exam_definition`, `exam_record`, `exam_result`, and
+  `auth_session`
+  and `refresh_token`.
 - Shared key: `profile.user_id` references `app_user.id`.
 - Composite key: `exam_schema_definition` uses `(schema_id, definition_id)`. Shared and composite keys reuse existing
   identifiers; do not generate new ones for them.
@@ -155,8 +157,9 @@ introduce competing locking mechanisms without reviewing the design.
 ### Account Deletion
 
 Do not use `ON DELETE CASCADE` for account deletion in the initial implementation. Application must coordinate
-authorized deletion of dependent user-owned data in referential order within an appropriate transaction, preserving
-shared catalog data. Do not change foreign-key deletion behavior without approval.
+authorized deletion of dependent user-owned data, including refresh tokens and authentication sessions, in referential
+order within an appropriate transaction, preserving shared catalog data. Do not change foreign-key deletion behavior
+without approval.
 
 ## REST API, Validation, and Errors
 
@@ -173,13 +176,78 @@ shared catalog data. Do not change foreign-key deletion behavior without approva
 
 ## Security and Privacy
 
-- Use Spring Security. Enforce authorization and resource ownership at the backend; never trust request identifiers or
-  frontend guards as proof of ownership.
-- Hash passwords appropriately; protect authentication, verification, and reset tokens. Never hardcode credentials or
-  commit `.env` files.
-- Follow the planned HttpOnly cookie-based authentication architecture. Evaluate Secure, SameSite, CORS, CSRF, token
-  rotation, and logout when implementing authentication. Preserve planned session contracts, including `/api/session/me`
-  and `/api/session/logout`.
+- Use first-party JWT authentication with Spring Security OAuth2 Resource Server and Spring's `JwtEncoder` and
+  `JwtDecoder`. Avoid custom JWT authentication filters; keep HTTP authentication stateless without `HttpSession`.
+- Enforce role-based authorization and resource ownership at the backend. Never trust request identifiers or frontend
+  guards as proof of ownership.
+
+### Credentials and Tokens
+
+- Encode passwords with BCrypt. Sign access JWTs with HS256 using an independently generated secret of at least 256
+  bits.
+  Restrict the accepted algorithm and validate signature, expiration, issuer, and audience. Include the user identifier,
+  session identifier, and necessary authorization claims; exclude sensitive personal data.
+- Access tokens expire after 15 minutes. Generate opaque refresh tokens with `SecureRandom` (256 bits), storing only
+  their SHA-256 hashes. Refresh tokens expire after 30 days, renewed on each rotation, with no absolute session limit.
+  Retain consumed token hashes for reuse detection while the session can be renewed. Do not persist access tokens.
+- Configure token lifetimes through application properties and load signing secrets from environment variables.
+
+### Authentication Contracts
+
+- Web: `POST /api/web/auth/login`, `POST /api/web/auth/refresh`, and `POST /api/web/auth/logout`. Transport both tokens
+  exclusively through HttpOnly cookies; never expose them in response bodies or to browser JavaScript.
+- Future Mobile: `POST /api/mobile/auth/login`, `POST /api/mobile/auth/refresh`, and `POST /api/mobile/auth/logout`.
+  Use Bearer access tokens and refresh tokens in request bodies; return issued tokens in JSON. Mobile stores access
+  tokens in memory and refresh tokens in encrypted storage backed by the platform keystore. Do not implement Mobile
+  adapters until requested.
+- Share `GET /api/auth/me` and business endpoints. Use a Spring Security token resolver for cookie or Bearer access
+  tokens as applicable, rejecting ambiguous sources. Keep transport and response handling in Infrastructure and share
+  use cases. Enforce the session's client type when renewing or revoking sessions; Mobile flows must not accept cookies.
+- Refresh must work without a valid access token. Ensure JWT authentication filters do not reject renewal because an
+  expired access token is present. Validate the refresh token independently.
+- Web clients initialize with `/api/auth/me`, attempt refresh on `401`, and retry `/api/auth/me` once after success.
+  During
+  navigation, refresh only when necessary and retry eligible failed requests once. Never refresh recursively or treat
+  network, server, authorization, or CSRF failures as expired credentials.
+
+### Session Management
+
+- Each login creates an independent session with its own refresh token family and at most one unconsumed refresh token.
+  Rotate by consuming the current token
+  and issuing a new one atomically. Use JPA `PESSIMISTIC_WRITE` on the session and recheck token/session state under the
+  lock; coordinate revocation with rotation using the same locking discipline.
+- Presentation of a known expired or consumed refresh token revokes the entire session. Reject unknown tokens without
+  revoking unrelated sessions. A revoked session must never renew; persist revocation even when returning an error.
+- Logout revokes only the current session and clears Web authentication cookies. Previously issued access tokens may
+  remain valid until their 15-minute expiration; do not introduce a JWT blocklist without approval.
+- Frontend integration must coordinate refreshes through RxJS Single Flight within a tab and Web Locks across tabs of
+  the same origin, rechecking authentication after acquiring the lock. Implement these in the frontend later. A lost
+  rotation response may require re-login; do not weaken reuse detection to avoid this case.
+
+### Web Security
+
+- Production Web uses `https://www.hemycare.com` (Cloudflare Pages, Angular SSG + CSR) and directly calls
+  `https://api.hemycare.com` (Cloudflare proxy, AWS Lightsail, Nginx). These are same-site but cross-origin. Do not
+  introduce a Pages Functions proxy or SSR for this architecture. Mobile will use the same API host.
+- Authentication cookies are host-only (omit Domain), HttpOnly, Secure in production, and SameSite=Lax. Use `/api`
+  for the access cookie and `/api/web/auth` for the refresh cookie. Align cookie lifetimes with token expiration and
+  match their scope when clearing them.
+- Configure credentialed CORS with explicit trusted frontend origins and necessary methods and headers; never allow
+  arbitrary origins. Handle preflight before authentication and configure development origins separately.
+- Use Spring Security CSRF protection for cookie-based flows, including login, refresh, and logout. Expose the CSRF
+  token through a dedicated endpoint or explicit response contract for the cross-origin Angular client; do not share
+  authentication cookies across subdomains. Support obtaining the CSRF token before login and renewing it when required
+  after login/logout. Angular must send credentials and the CSRF header only to the trusted API. Exempt only flows
+  that cannot authenticate using cookies; never exempt a request solely because it claims to be Mobile.
+- Require HTTPS in production, including the connection to the origin. Use `Cache-Control: no-store` for token and
+  sensitive data responses and prevent intermediary caching.
+- Return consistent `ProblemDetail` responses for security failures (`401` for authentication, `403` for authorization
+  or CSRF), using Spring Security handlers for filter-level errors. Return `404` for unmatched endpoints and `405` for
+  unsupported methods when routing is reached; security may reject requests earlier. Never redirect API errors to HTML.
+
+### Security and Data Protection
+
+- Protect authentication, verification, and reset tokens. Never hardcode credentials or commit `.env` files.
 - Do not disable security protections for convenience. Prefer parameterized persistence operations.
 - Follow LGPD-oriented privacy and data minimization. Never log credentials, tokens, sensitive personal data, or
   laboratory results.
@@ -202,6 +270,9 @@ shared catalog data. Do not change foreign-key deletion behavior without approva
   PostgreSQL-specific behavior.
 - Verify database-generated UUID v7 IDs without explicit input, Hibernate retrieval of generated IDs, shared/composite
   keys, dependent persistence, and transaction rollback.
+- Test JWT validation, cookie attributes, CORS/preflight, CSRF, resource ownership, token expiration and rotation,
+  concurrent refreshes, durable reuse revocation, session isolation, and logout. Verify Web tokens are never exposed
+  in JSON and renewal works with expired or absent access tokens.
 - Test migrations and triggers that enforce business invariants. Verify module boundaries with Spring Modulith when
   relevant.
 - Do not bypass failing tests or integrity mechanisms. Report environment failures separately from application failures.

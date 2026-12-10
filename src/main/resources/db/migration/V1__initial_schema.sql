@@ -39,7 +39,51 @@ CREATE TABLE profile
 );
 
 -- ============================================================
--- 2. EXAM CATALOG
+-- 2. AUTHENTICATION SESSIONS AND REFRESH TOKENS
+-- ============================================================
+
+CREATE TABLE auth_session
+(
+    id          UUID PRIMARY KEY     DEFAULT uuidv7(),
+    user_id     UUID        NOT NULL,
+    client_type VARCHAR(20) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at  TIMESTAMPTZ,
+
+    CONSTRAINT fk_auth_session_user FOREIGN KEY (user_id)
+        REFERENCES app_user (id),
+    CONSTRAINT ck_auth_session_client_type
+        CHECK (client_type IN ('WEB', 'MOBILE')),
+    CONSTRAINT ck_auth_session_updated_at
+        CHECK (updated_at >= created_at),
+    CONSTRAINT ck_auth_session_revoked_at
+        CHECK (revoked_at IS NULL OR revoked_at >= created_at)
+);
+
+CREATE TABLE refresh_token
+(
+    id         UUID PRIMARY KEY     DEFAULT uuidv7(),
+    session_id UUID        NOT NULL,
+    token_hash BYTEA       NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at    TIMESTAMPTZ,
+
+    CONSTRAINT fk_refresh_token_session FOREIGN KEY (session_id)
+        REFERENCES auth_session (id),
+    CONSTRAINT uq_refresh_token_hash UNIQUE (token_hash),
+    CONSTRAINT ck_refresh_token_hash_length
+        CHECK (OCTET_LENGTH(token_hash) = 32),
+    CONSTRAINT ck_refresh_token_expires_at
+        CHECK (expires_at > created_at),
+    CONSTRAINT ck_refresh_token_used_at
+        CHECK (used_at IS NULL OR
+               (used_at >= created_at AND used_at < expires_at))
+);
+
+-- ============================================================
+-- 3. EXAM CATALOG
 -- ============================================================
 
 CREATE TABLE exam_type
@@ -138,7 +182,7 @@ CREATE TABLE exam_schema_definition
 );
 
 -- ============================================================
--- 3. USER EXAM RECORDS AND RESULTS
+-- 4. USER EXAM RECORDS AND RESULTS
 -- ============================================================
 
 CREATE TABLE exam_record
@@ -182,7 +226,7 @@ CREATE TABLE exam_result
 );
 
 -- ============================================================
--- 4. INDEXES FOR QUERIES AND RELATIONSHIPS
+-- 5. INDEXES FOR QUERIES AND RELATIONSHIPS
 -- ============================================================
 
 -- User history sorted by exam date, with a stable pagination tie-breaker.
@@ -200,6 +244,19 @@ CREATE INDEX idx_exam_result_definition_id
 -- Reverse junction-table lookups (definitions shared by multiple schemas).
 CREATE INDEX idx_exam_schema_definition_definition_id
     ON exam_schema_definition (definition_id);
+
+-- Authentication sessions belonging to a user.
+CREATE INDEX idx_auth_session_user
+    ON auth_session (user_id);
+
+-- Refresh token history belonging to an authentication session.
+CREATE INDEX idx_refresh_token_session
+    ON refresh_token (session_id);
+
+-- Enforce at most one unconsumed refresh token per session.
+CREATE UNIQUE INDEX uq_refresh_token_unconsumed_session
+    ON refresh_token (session_id)
+    WHERE used_at IS NULL;
 
 -- NOTES:
 -- * PostgreSQL automatically creates indexes for primary keys and UNIQUE constraints.
