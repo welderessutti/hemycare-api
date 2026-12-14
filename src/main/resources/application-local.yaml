@@ -5,9 +5,15 @@ spring:
     password: ${DB_PASSWORD}
 
   jpa:
-    open-in-view: false
     hibernate:
       ddl-auto: none
 
   flyway:
     enabled: true
+
+hemycare:
+  auth:
+    issuer: http://localhost:8080
+    secure-cookies: false
+    allowed-origins:
+      - http://localhost:4200

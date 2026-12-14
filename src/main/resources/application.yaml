@@ -1,3 +1,19 @@
 spring:
   application:
     name: hemycare-api
+  jpa:
+    open-in-view: false
+  mvc:
+    problemdetails:
+      enabled: true
+
+hemycare:
+  auth:
+    signing-secret: ${HEMYCARE_JWT_SECRET}
+    issuer: https://api.hemycare.com
+    audience: hemycare-api
+    access-lifetime: 15m
+    refresh-lifetime: 30d
+    secure-cookies: true
+    allowed-origins:
+      - https://www.hemycare.com

@@ -1,0 +1,10 @@
+package com.hemycare.api.identity.application;
+
+import com.hemycare.api.identity.domain.AuthSession;
+import com.hemycare.api.identity.domain.Role;
+
+import java.time.Instant;
+
+public interface AccessTokenIssuer {
+    String issue(AuthSession session, Role role, Instant now);
+}

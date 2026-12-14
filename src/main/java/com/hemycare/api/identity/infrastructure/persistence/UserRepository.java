@@ -1,0 +1,16 @@
+package com.hemycare.api.identity.infrastructure.persistence;
+
+import com.hemycare.api.identity.domain.Role;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+
+import java.util.Optional;
+import java.util.UUID;
+
+interface UserRepository extends JpaRepository<UserEntity, UUID> {
+    @Query("select u from UserEntity u where lower(u.email) = :email")
+    Optional<UserEntity> findByNormalizedEmail(String email);
+
+    @Query("select u.role from UserEntity u where u.id = :userId and u.enabled = true")
+    Optional<Role> findEnabledRole(UUID userId);
+}

@@ -1,0 +1,637 @@
+package com.hemycare.api;
+
+import com.hemycare.api.identity.application.AuthenticationUseCases;
+import com.hemycare.api.identity.application.AuthenticationUseCases.Credentials;
+import com.hemycare.api.identity.domain.ClientType;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = {
+        "management.endpoints.web.exposure.include=health,info",
+        // Flyway V1 has no event registry tables. Validate the mappings this feature uses.
+        "spring.autoconfigure.exclude="
+                + "org.springframework.modulith.events.jpa.JpaEventPublicationAutoConfiguration,"
+                + "org.springframework.modulith.events.config.EventPublicationAutoConfiguration",
+        "spring.jpa.hibernate.ddl-auto=validate"
+})
+@AutoConfigureMockMvc
+@Import({TestcontainersConfiguration.class, WebAuthenticationIntegrationTests.ClockConfiguration.class})
+class WebAuthenticationIntegrationTests {
+    private static final String WEB_AUTH = "/api/web/auth";
+    private static final String ME = "/api/auth/me";
+    private static final String ACCESS = "hemycare_access";
+    private static final String REFRESH = "hemycare_refresh";
+    private static final String CSRF = "__Host-hemycare_csrf";
+    private static final String ORIGIN = "https://www.hemycare.com";
+    private static final String ISSUER = "https://api.hemycare.com";
+    private static final String AUDIENCE = "hemycare-api";
+    private static final String PASSWORD = "fixture-password";
+    private static final Instant START = Instant.parse("2030-01-01T00:00:00Z");
+
+    private final MockMvc mvc;
+    private final JdbcTemplate jdbc;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtEncoder jwtEncoder;
+    private final JwtDecoder jwtDecoder;
+    private final SecretKey signingKey;
+    private final AuthenticationUseCases authentication;
+    private final PlatformTransactionManager transactionManager;
+    private final TestClock clock;
+    private final JsonMapper json = JsonMapper.builder().build();
+
+    @Autowired
+    WebAuthenticationIntegrationTests(MockMvc mvc, JdbcTemplate jdbc, PasswordEncoder passwordEncoder,
+                                      JwtEncoder jwtEncoder, JwtDecoder jwtDecoder, SecretKey signingKey,
+                                      AuthenticationUseCases authentication, PlatformTransactionManager transactionManager,
+                                      TestClock clock) {
+        this.mvc = mvc;
+        this.jdbc = jdbc;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtEncoder = jwtEncoder;
+        this.jwtDecoder = jwtDecoder;
+        this.signingKey = signingKey;
+        this.authentication = authentication;
+        this.transactionManager = transactionManager;
+        this.clock = clock;
+    }
+
+    @BeforeEach
+    void resetTime() {
+        clock.set(START);
+    }
+
+    @Test
+    void usesFlywayGeneratedIdentifiersAndIssuesOnlyScopedCookies() throws Exception {
+        UserFixture user = user("USER", true, true);
+        var csrf = acquireCsrf();
+        var response = mvc.perform(loginRequest(user.email().toUpperCase(java.util.Locale.ROOT), PASSWORD, csrf))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN))
+                .andExpect(header().doesNotExist(HttpHeaders.AUTHORIZATION))
+                .andReturn();
+        WebCookies cookies = extractCookies(response);
+
+        verifyCookie(cookies.access(), "/api", 900);
+        verifyCookie(cookies.refresh(), WEB_AUTH, 2_592_000);
+        assertThat(response.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                .filteredOn(value -> value.startsWith(ACCESS + "=") || value.startsWith(REFRESH + "="))
+                .allSatisfy(value -> assertThat(value).contains("SameSite=Lax", "HttpOnly", "Secure")
+                        .doesNotContainIgnoringCase("Domain="));
+        assertThat(cookie(response, CSRF).getMaxAge()).isZero();
+        assertThat(response.getRequest().getSession(false)).isNull();
+
+        var jwt = jwtDecoder.decode(cookies.access().getValue());
+        assertThat(jwt.getHeaders()).containsEntry("alg", "HS256");
+        assertThat(jwt.getSubject()).isEqualTo(user.id().toString());
+        assertThat(jwt.getAudience()).containsExactly(AUDIENCE);
+        assertThat(jwt.getClaims()).containsEntry("role", "USER").doesNotContainKeys("email", "profile", "fullName");
+        assertThat(jwt.getExpiresAt()).isEqualTo(START.plusSeconds(900));
+
+        UUID sessionId = sessionId(cookies);
+        assertThat(user.id().version()).isEqualTo(7);
+        assertThat(sessionId.version()).isEqualTo(7);
+        assertThat(jdbc.queryForObject("select user_id from auth_session where id = ?", UUID.class, sessionId))
+                .isEqualTo(user.id());
+        assertThat(jdbc.queryForObject("select user_id from profile where user_id = ?", UUID.class, user.id()))
+                .isEqualTo(user.id());
+        assertThat(tokenIds(sessionId)).singleElement().satisfies(id -> assertThat(id.version()).isEqualTo(7));
+        byte[] hash = MessageDigest.getInstance("SHA-256")
+                .digest(cookies.refresh().getValue().getBytes(StandardCharsets.US_ASCII));
+        assertThat(jdbc.queryForObject("select token_hash from refresh_token where session_id = ?", byte[].class, sessionId))
+                .isEqualTo(hash);
+        assertThat(Base64.getUrlDecoder().decode(cookies.refresh().getValue())).hasSize(32);
+
+        mvc.perform(get(ME).secure(true).header(HttpHeaders.ORIGIN, ORIGIN).cookie(cookies.access()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(jsonPath("$.id").value(user.id().toString()))
+                .andExpect(jsonPath("$.email").value(user.email()))
+                .andExpect(jsonPath("$.role").value("USER"))
+                .andExpect(jsonPath("$.profile.fullName").value("Fixture User"))
+                .andExpect(jsonPath("$.profile.birthDate").value("1990-01-01"))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+    }
+
+    @Test
+    void rejectsIncorrectUnknownAndDisabledCredentialsWithoutDisclosingAccountState() throws Exception {
+        UserFixture enabled = user("USER", true, false);
+        UserFixture disabled = user("USER", false, false);
+        var csrf = acquireCsrf();
+
+        String encoded = jdbc.queryForObject("select password_hash from app_user where id = ?", String.class, enabled.id());
+        assertThat(encoded).startsWith("$2").isNotEqualTo(PASSWORD);
+        assertThat(passwordEncoder.matches(PASSWORD, encoded)).isTrue();
+
+        for (var attempt : List.of(
+                new Credentials(enabled.email(), "incorrect"),
+                new Credentials("unknown@example.test", PASSWORD),
+                new Credentials(disabled.email(), PASSWORD),
+                new Credentials(enabled.email(), "é".repeat(37)))) {
+            mvc.perform(loginRequest(attempt.email(), attempt.password(), csrf))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type").value("urn:hemycare:problem:authentication-failed"))
+                    .andExpect(jsonPath("$.detail").value("Valid authentication is required."))
+                    .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        }
+
+        mvc.perform(loginRequest("invalid-address", PASSWORD, csrf))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        assertThat(jdbc.queryForObject("select count(*) from auth_session where user_id in (?, ?)",
+                Integer.class, enabled.id(), disabled.id())).isZero();
+    }
+
+    @Test
+    void validatesJwtSignatureAlgorithmAudienceIssuerExpiryAndRequiredClaims() throws Exception {
+        UserFixture user = user("USER", true, false);
+        var keys = new byte[48];
+        new SecureRandom().nextBytes(keys);
+        var wrongKey = NimbusJwtEncoder.withSecretKey(new SecretKeySpec(keys, "HmacSHA256")).build();
+        var wrongAlgorithm = NimbusJwtEncoder.withSecretKey(new SecretKeySpec(signingKey.getEncoded(), "HmacSHA384"))
+                .algorithm(MacAlgorithm.HS384).build();
+
+        var invalid = List.of(
+                signed(wrongKey, MacAlgorithm.HS256, claims(user.id()).build()),
+                signed(wrongAlgorithm, MacAlgorithm.HS384, claims(user.id()).build()),
+                signed(jwtEncoder, MacAlgorithm.HS256, claims(user.id()).issuer("https://another.example").build()),
+                signed(jwtEncoder, MacAlgorithm.HS256, claims(user.id()).audience(List.of("other")).build()),
+                signed(jwtEncoder, MacAlgorithm.HS256, claims(user.id()).claims(values -> values.remove("exp")).build()),
+                signed(jwtEncoder, MacAlgorithm.HS256, claims(user.id()).expiresAt(START).build()),
+                signed(jwtEncoder, MacAlgorithm.HS256, claims(user.id()).claim("sid", "invalid-session-id").build()),
+                signed(jwtEncoder, MacAlgorithm.HS256, claims(user.id()).claim("role", "OWNER").build()),
+                signed(jwtEncoder, MacAlgorithm.HS256, claims(UUID.randomUUID()).build())
+        );
+        for (String token : invalid) {
+            mvc.perform(get(ME).secure(true).cookie(new Cookie(ACCESS, token)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+                    .andExpect(jsonPath("$.status").value(401));
+        }
+    }
+
+    @Test
+    void usesLiveAccountRoleAndRejectsAmbiguousTokenSources() throws Exception {
+        UserFixture user = user("USER", true, false);
+        WebCookies cookies = login(user);
+        mvc.perform(get("/actuator/health").secure(true)).andExpect(status().isOk());
+        mvc.perform(get("/actuator/info").secure(true).cookie(cookies.access()))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("urn:hemycare:problem:access-denied"));
+
+        mvc.perform(get(ME).secure(true).header(HttpHeaders.AUTHORIZATION, "Bearer " + cookies.access().getValue()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.profile").isEmpty());
+        mvc.perform(get(ME).secure(true).header(HttpHeaders.AUTHORIZATION, "Bearer " + cookies.access().getValue())
+                        .cookie(cookies.access()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(ME).secure(true).cookie(cookies.access(), new Cookie(ACCESS, "duplicate")))
+                .andExpect(status().isUnauthorized());
+
+        jdbc.update("update app_user set role = 'ADMIN' where id = ?", user.id());
+        mvc.perform(get("/actuator/info").secure(true).cookie(cookies.access())).andExpect(status().isOk());
+
+        jdbc.update("update app_user set enabled = false where id = ?", user.id());
+        mvc.perform(get(ME).secure(true).cookie(cookies.access())).andExpect(status().isUnauthorized());
+        mvc.perform(refreshRequest(acquireCsrf(), cookies.refresh())).andExpect(status().isUnauthorized());
+        assertThat(tokenIds(sessionId(cookies))).hasSize(1);
+    }
+
+    @Test
+    void rotatesWithExpiredOrAbsentAccessAndRenewsForThirtyDays() throws Exception {
+        WebCookies initial = login(user("USER", true, false));
+        UUID session = sessionId(initial);
+        var csrf = acquireCsrf();
+        clock.set(START.plusSeconds(900));
+
+        mvc.perform(get(ME).secure(true).cookie(initial.access())).andExpect(status().isUnauthorized());
+        var rotated = extractCookies(mvc.perform(refreshRequest(csrf, initial.refresh(), initial.access()))
+                .andExpect(status().isNoContent()).andExpect(content().string("")).andReturn());
+        assertThat(rotated.refresh().getValue()).isNotEqualTo(initial.refresh().getValue());
+        assertThat(sessionId(rotated)).isEqualTo(session);
+        assertThat(jdbc.queryForObject("select used_at from refresh_token where session_id = ? and used_at is not null",
+                Timestamp.class, session).toInstant()).isEqualTo(clock.instant());
+        assertThat(activeExpiry(session)).isEqualTo(clock.instant().plus(Duration.ofDays(30)));
+
+        clock.set(clock.instant().plus(Duration.ofDays(29)));
+        var renewed = extractCookies(mvc.perform(refreshRequest(csrf, rotated.refresh()))
+                .andExpect(status().isNoContent()).andExpect(content().string("")).andReturn());
+        assertThat(sessionId(renewed)).isEqualTo(session);
+        assertThat(activeExpiry(session)).isEqualTo(clock.instant().plus(Duration.ofDays(30)));
+        assertThat(tokenIds(session)).hasSize(3).allSatisfy(id -> assertThat(id.version()).isEqualTo(7));
+    }
+
+    @Test
+    void commitsReuseRevocationAndPreservesOtherSessions() throws Exception {
+        UserFixture user = user("USER", true, false);
+        WebCookies first = login(user);
+        WebCookies second = login(user);
+        var csrf = acquireCsrf();
+        WebCookies rotated = extractCookies(mvc.perform(refreshRequest(csrf, first.refresh()))
+                .andExpect(status().isNoContent()).andReturn());
+
+        mvc.perform(refreshRequest(csrf, first.refresh()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.type").value("urn:hemycare:problem:authentication-failed"));
+        assertThat(revokedAt(sessionId(first))).isNotNull();
+        assertThat(revokedAt(sessionId(second))).isNull();
+        mvc.perform(refreshRequest(csrf, rotated.refresh())).andExpect(status().isUnauthorized());
+        mvc.perform(refreshRequest(csrf, second.refresh())).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void expiredKnownTokenRevokesAtTheBoundaryAndUnknownTokenChangesNothing() throws Exception {
+        WebCookies cookies = login(user("USER", true, false));
+        UUID session = sessionId(cookies);
+        var csrf = acquireCsrf();
+        String unknown = Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[32]);
+        mvc.perform(refreshRequest(csrf, new Cookie(REFRESH, unknown))).andExpect(status().isUnauthorized());
+        mvc.perform(refreshRequest(csrf)).andExpect(status().isUnauthorized());
+        assertThat(revokedAt(session)).isNull();
+
+        clock.set(START.plus(Duration.ofDays(30)));
+        mvc.perform(refreshRequest(csrf, cookies.refresh())).andExpect(status().isUnauthorized());
+        assertThat(revokedAt(session)).isEqualTo(clock.instant());
+        assertThat(tokenIds(session)).hasSize(1);
+        assertThat(activeExpiry(session)).isEqualTo(clock.instant());
+    }
+
+    @Test
+    void serializesConcurrentRotationAndRevokesTheFamilyWhenTheLoserReusesTheToken() throws Exception {
+        WebCookies cookies = login(user("USER", true, false));
+        UUID session = sessionId(cookies);
+        var csrf = acquireCsrf();
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<MvcResult> rotate = () -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Concurrent refresh did not start");
+                }
+                return mvc.perform(refreshRequest(csrf, cookies.refresh())).andReturn();
+            };
+            var first = executor.submit(rotate);
+            var second = executor.submit(rotate);
+            boolean bothReady = ready.await(5, TimeUnit.SECONDS);
+            start.countDown();
+            assertThat(bothReady).isTrue();
+            var results = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
+            assertThat(results).extracting(result -> result.getResponse().getStatus()).containsExactlyInAnyOrder(204, 401);
+            var winner = results.stream().filter(result -> result.getResponse().getStatus() == 204).findFirst().orElseThrow();
+            assertThat(tokenIds(session)).hasSize(2);
+            assertThat(activeExpiry(session)).isNotNull();
+            assertThat(revokedAt(session)).isNotNull();
+            mvc.perform(refreshRequest(csrf, extractCookies(winner).refresh())).andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
+    void rollingBackAfterRotationRestoresTheOriginalUnconsumedToken() throws Exception {
+        WebCookies cookies = login(user("USER", true, false));
+        UUID session = sessionId(cookies);
+
+        assertThatIllegalStateException().isThrownBy(() ->
+                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    assertThat(authentication.refresh(cookies.refresh().getValue(), ClientType.WEB)).isPresent();
+                    throw new IllegalStateException("Force rollback after rotation");
+                }));
+        assertThat(tokenIds(session)).hasSize(1);
+        assertThat(activeExpiry(session)).isNotNull();
+        assertThat(revokedAt(session)).isNull();
+        mvc.perform(refreshRequest(acquireCsrf(), cookies.refresh())).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void logoutPrefersValidAccessSessionWhenTheCookiesDisagree() throws Exception {
+        WebCookies first = login(user("USER", true, false));
+        WebCookies other = login(user("USER", true, false));
+        var csrf = acquireCsrf();
+
+        var result = mvc.perform(logoutRequest(csrf, first.access(), other.refresh()))
+                .andExpect(status().isNoContent()).andExpect(content().string("")).andReturn();
+        verifyClearedCookies(result);
+        assertThat(revokedAt(sessionId(first))).isNotNull();
+        assertThat(revokedAt(sessionId(other))).isNull();
+        mvc.perform(get(ME).secure(true).cookie(first.access())).andExpect(status().isOk());
+        mvc.perform(refreshRequest(acquireCsrf(), first.refresh())).andExpect(status().isUnauthorized());
+        mvc.perform(refreshRequest(acquireCsrf(), other.refresh())).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void logoutUsesRefreshWhenAccessIsExpiredAbsentOrMalformedAndIsIdempotent() throws Exception {
+        WebCookies expired = login(user("USER", true, false));
+        WebCookies absent = login(user("USER", true, false));
+        WebCookies malformed = login(user("USER", true, false));
+        List<UUID> sessions = List.of(sessionId(expired), sessionId(absent), sessionId(malformed));
+        clock.set(START.plusSeconds(900));
+
+        for (Cookie[] cookies : List.of(
+                new Cookie[]{expired.access(), expired.refresh()},
+                new Cookie[]{absent.refresh()},
+                new Cookie[]{new Cookie(ACCESS, "malformed"), malformed.refresh()},
+                new Cookie[]{expired.refresh()},
+                new Cookie[]{new Cookie(REFRESH, "unknown")},
+                new Cookie[]{})) {
+            var result = mvc.perform(logoutRequest(acquireCsrf(), cookies))
+                    .andExpect(status().isNoContent()).andExpect(content().string("")).andReturn();
+            verifyClearedCookies(result);
+        }
+
+        assertThat(sessions).allSatisfy(session -> assertThat(revokedAt(session)).isEqualTo(clock.instant()));
+    }
+
+    @Test
+    void webLifecycleCannotRotateOrRevokeMobileSessions() throws Exception {
+        UserFixture fixture = user("USER", true, false);
+        var mobile = authentication.login(new Credentials(fixture.email(), PASSWORD), ClientType.MOBILE);
+        UUID session = UUID.fromString(jwtDecoder.decode(mobile.accessToken()).getClaimAsString("sid"));
+        var refresh = new Cookie(REFRESH, mobile.refreshToken());
+        mvc.perform(refreshRequest(acquireCsrf(), refresh)).andExpect(status().isUnauthorized());
+        mvc.perform(logoutRequest(acquireCsrf(), new Cookie(ACCESS, mobile.accessToken()), refresh))
+                .andExpect(status().isNoContent());
+        mvc.perform(logoutRequest(acquireCsrf(), refresh)).andExpect(status().isNoContent());
+        assertThat(revokedAt(session)).isNull();
+        assertThat(tokenIds(session)).hasSize(1);
+    }
+
+    @Test
+    void corsAndCsrfWorkBeforeAuthenticationAndAfterLoginOrLogout() throws Exception {
+        var fixture = user("USER", true, false);
+        mvc.perform(options(WEB_AUTH + "/login").secure(true).header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "content-type,x-xsrf-token"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, containsString("POST")))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, containsString("x-xsrf-token")));
+        mvc.perform(options(WEB_AUTH + "/login").secure(true)
+                        .header(HttpHeaders.ORIGIN, "https://www.hemycare.com.attacker.invalid")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN))
+                .andExpect(jsonPath("$.type").value("urn:hemycare:problem:cors-rejected"));
+        mvc.perform(options(WEB_AUTH + "/login").secure(true).header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "DELETE"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(WEB_AUTH + "/login").secure(true).header(HttpHeaders.ORIGIN, ORIGIN))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value("urn:hemycare:problem:invalid-csrf-token"));
+
+        CsrfProof beforeLogin = acquireCsrf();
+        WebCookies loggedIn = extractCookies(mvc.perform(loginRequest(fixture.email(), PASSWORD, beforeLogin))
+                .andExpect(status().isNoContent()).andReturn());
+        CsrfProof afterLogin = acquireCsrf();
+        assertThat(afterLogin.cookie().getValue()).isNotEqualTo(beforeLogin.cookie().getValue());
+        mvc.perform(post(WEB_AUTH + "/refresh").secure(true).cookie(loggedIn.refresh()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(WEB_AUTH + "/logout").secure(true).cookie(loggedIn.access(), loggedIn.refresh()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(ME).secure(true).cookie(loggedIn.access()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value("urn:hemycare:problem:invalid-csrf-token"));
+        mvc.perform(post(ME).secure(true).header(HttpHeaders.AUTHORIZATION, "Bearer " + loggedIn.access().getValue()))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(refreshRequest(new CsrfProof(afterLogin.cookie(), afterLogin.header(), beforeLogin.token()),
+                        loggedIn.refresh()))
+                .andExpect(status().isForbidden());
+        mvc.perform(logoutRequest(afterLogin, loggedIn.access(), loggedIn.refresh())).andExpect(status().isNoContent());
+        assertThat(acquireCsrf().cookie().getValue()).isNotEqualTo(afterLogin.cookie().getValue());
+    }
+
+    @Test
+    void respondsWithApiErrorsForUnauthenticatedAndUnmatchedRequests() throws Exception {
+        mvc.perform(get(WEB_AUTH + "/csrf"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        mvc.perform(get(ME).secure(true).accept(MediaType.TEXT_HTML))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        WebCookies cookies = login(user("USER", true, false));
+        mvc.perform(get("/api/unknown").secure(true).cookie(cookies.access()))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        mvc.perform(get(WEB_AUTH + "/logout").secure(true).cookie(cookies.access()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    private UserFixture user(String role, boolean enabled, boolean profile) {
+        String email = UUID.randomUUID() + "@example.test";
+        UUID id = jdbc.queryForObject("""
+                insert into app_user (email, password_hash, role, enabled) values (?, ?, ?, ?) returning id
+                """, UUID.class, email, passwordEncoder.encode(PASSWORD), role, enabled);
+        if (profile) {
+            jdbc.update("insert into profile (user_id, full_name, birth_date) values (?, 'Fixture User', date '1990-01-01')",
+                    id);
+        }
+        return new UserFixture(id, email);
+    }
+
+    private CsrfProof acquireCsrf() throws Exception {
+        var response = mvc.perform(get(WEB_AUTH + "/csrf").secure(true).header(HttpHeaders.ORIGIN, ORIGIN))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"))
+                .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
+                .andReturn();
+        var body = json.readTree(response.getResponse().getContentAsString());
+        Cookie csrfCookie = cookie(response, CSRF);
+        assertThat(csrfCookie.isHttpOnly()).isTrue();
+        assertThat(csrfCookie.getSecure()).isTrue();
+        assertThat(csrfCookie.getPath()).isEqualTo("/");
+        assertThat(csrfCookie.getDomain()).isNull();
+        String masked = body.get("token").asString();
+        assertThat(masked).isNotBlank().isNotEqualTo(csrfCookie.getValue());
+        return new CsrfProof(csrfCookie, body.get("headerName").asString(), masked);
+    }
+
+    private MockHttpServletRequestBuilder loginRequest(String email, String password, CsrfProof proof) {
+        return postWithCsrf("/login", proof).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("email", email, "password", password)));
+    }
+
+    private MockHttpServletRequestBuilder refreshRequest(CsrfProof proof, Cookie... cookies) {
+        return postWithCsrf("/refresh", proof, cookies);
+    }
+
+    private MockHttpServletRequestBuilder logoutRequest(CsrfProof proof, Cookie... cookies) {
+        return postWithCsrf("/logout", proof, cookies);
+    }
+
+    private MockHttpServletRequestBuilder postWithCsrf(String path, CsrfProof proof, Cookie... cookies) {
+        var request = post(WEB_AUTH + path).secure(true).header(HttpHeaders.ORIGIN, ORIGIN)
+                .header(proof.header(), proof.token()).cookie(proof.cookie());
+        if (cookies.length > 0) {
+            request.cookie(cookies);
+        }
+        return request;
+    }
+
+    private WebCookies login(UserFixture user) throws Exception {
+        return extractCookies(mvc.perform(loginRequest(user.email(), PASSWORD, acquireCsrf()))
+                .andExpect(status().isNoContent()).andReturn());
+    }
+
+    private static Cookie cookie(MvcResult response, String name) {
+        var cookie = response.getResponse().getCookie(name);
+        assertThat(cookie).as("cookie %s", name).isNotNull();
+        return cookie;
+    }
+
+    private static WebCookies extractCookies(MvcResult response) {
+        return new WebCookies(cookie(response, ACCESS), cookie(response, REFRESH));
+    }
+
+    private static void verifyCookie(Cookie cookie, String path, int maxAge) {
+        assertThat(cookie.getPath()).isEqualTo(path);
+        assertThat(cookie.getMaxAge()).isEqualTo(maxAge);
+        assertThat(cookie.isHttpOnly()).isTrue();
+        assertThat(cookie.getSecure()).isTrue();
+        assertThat(cookie.getDomain()).isNull();
+    }
+
+    private static void verifyClearedCookies(MvcResult result) {
+        var cleared = extractCookies(result);
+        verifyCookie(cleared.access(), "/api", 0);
+        verifyCookie(cleared.refresh(), WEB_AUTH, 0);
+        assertThat(cleared.access().getValue()).isEmpty();
+        assertThat(cleared.refresh().getValue()).isEmpty();
+        assertThat(cookie(result, CSRF).getMaxAge()).isZero();
+    }
+
+    private UUID sessionId(WebCookies cookies) {
+        return UUID.fromString(jwtDecoder.decode(cookies.access().getValue()).getClaimAsString("sid"));
+    }
+
+    private List<UUID> tokenIds(UUID session) {
+        return jdbc.queryForList("select id from refresh_token where session_id = ?", UUID.class, session);
+    }
+
+    private Instant revokedAt(UUID session) {
+        var timestamp = jdbc.queryForObject("select revoked_at from auth_session where id = ?", Timestamp.class, session);
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+
+    private Instant activeExpiry(UUID session) {
+        return jdbc.queryForObject("select expires_at from refresh_token where session_id = ? and used_at is null",
+                Timestamp.class, session).toInstant();
+    }
+
+    private static JwtClaimsSet.Builder claims(UUID user) {
+        return JwtClaimsSet.builder().issuer(ISSUER).audience(List.of(AUDIENCE)).subject(user.toString())
+                .issuedAt(START.minusSeconds(1)).expiresAt(START.plusSeconds(900))
+                .claim("sid", UUID.randomUUID().toString()).claim("role", "USER");
+    }
+
+    private static String signed(JwtEncoder encoder, MacAlgorithm algorithm, JwtClaimsSet claims) {
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(algorithm).type("JWT").build(), claims))
+                .getTokenValue();
+    }
+
+    private record UserFixture(UUID id, String email) {
+    }
+
+    private record WebCookies(Cookie access, Cookie refresh) {
+    }
+
+    private record CsrfProof(Cookie cookie, String header, String token) {
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ClockConfiguration {
+        @Bean
+        @Primary
+        TestClock testClock() {
+            return new TestClock();
+        }
+    }
+
+    static final class TestClock extends Clock {
+        private final AtomicReference<Instant> instant = new AtomicReference<>(START);
+
+        void set(Instant now) {
+            instant.set(now);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return ((InstantSource) this::instant).withZone(zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant.get();
+        }
+    }
+}

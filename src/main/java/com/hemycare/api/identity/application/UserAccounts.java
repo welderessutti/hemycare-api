@@ -1,0 +1,18 @@
+package com.hemycare.api.identity.application;
+
+import com.hemycare.api.identity.domain.Profile;
+import com.hemycare.api.identity.domain.Role;
+import com.hemycare.api.identity.domain.User;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface UserAccounts {
+    Optional<User> findByEmail(String normalizedEmail);
+
+    Optional<User> findById(UUID userId);
+
+    Optional<Role> findEnabledRole(UUID userId);
+
+    Optional<Profile> findProfile(UUID userId);
+}
