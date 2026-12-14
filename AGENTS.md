@@ -7,289 +7,296 @@ requirement. Do not overengineer.
 ## Project Overview
 
 Hemycare is a modular monolith for authenticated users to register, manage, and monitor laboratory examination results.
-Its initial scope includes identity and profiles, examination catalogs, records, history, dashboards, and trends.
-Preferences, reminders, reports, and notifications may be implemented when requested.
+Its initial scope includes identity, profiles, examination catalogs, records, history, dashboards, and trends.
+Implement preferences, reminders, reports, and notifications only when requested. Treat health information as sensitive
+personal data; do not introduce automated diagnoses or individualized clinical or treatment recommendations without
+explicit requirements.
 
-Treat health information as sensitive personal data. Do not introduce automated diagnoses, individualized clinical
-recommendations, or treatment decisions without explicit requirements.
+## Technology Stack and Conventions
 
-## Technology Stack
-
-- Java 25 LTS, Spring Boot 4.1.2, and Gradle Kotlin DSL.
-- Spring Security, Spring Data JPA, Hibernate, and Spring Modulith.
-- PostgreSQL 18, Flyway, and Docker Compose.
-- Jakarta Bean Validation, SpringDoc OpenAPI, and Spring Boot Actuator.
-- JUnit, Testcontainers, and existing testing dependencies.
-
-Gradle is authoritative for dependency versions. Prefer official documentation compatible with configured versions. Do
-not use Lombok or deprecated APIs. Do not add, remove, or upgrade dependencies, Java, Gradle, or PostgreSQL without
-approval.
-
-## Engineering Conventions
-
-- Write code, identifiers, comments, and technical documentation in English.
-- Follow Java naming conventions and use descriptive, domain-oriented names.
-- Prefer composition, immutability where practical, constructor injection, and cohesive classes and methods.
-- Use records for suitable immutable data carriers, enums for defined concepts, appropriate Java time types, and
-  `Optional` for absent return values when useful.
-- Prefer readable code over clever expressions; avoid ambiguous boolean parameters and unnecessary mutable state.
-- Introduce abstractions only for meaningful responsibilities or boundaries. Avoid speculative generalization,
-  unnecessary utilities, inheritance hierarchies, and premature optimization.
+- Java 25 LTS, Spring Boot 4.1.2, Gradle Kotlin DSL, Spring Security, Spring Data JPA, Hibernate, and Spring Modulith.
+- PostgreSQL 18, Flyway, Docker Compose, Jakarta Bean Validation, SpringDoc OpenAPI, Actuator, JUnit, and
+  Testcontainers.
+- Gradle is authoritative for dependency versions. Use compatible official documentation; avoid deprecated APIs and
+  Lombok.
+  Do not add, remove, or upgrade dependencies or toolchain versions without approval.
+- Write code, identifiers, comments, and technical documentation in English. Use descriptive, domain-oriented Java
+  names.
+- Prefer composition, constructor injection, cohesive methods, and the least necessary visibility. Avoid field
+  injection.
+- Use conventional classes for domain entities, records for suitable immutable value objects, DTOs, commands and
+  results,
+  enums for defined concepts, appropriate Java time types, and `Optional` for absent return values when useful.
+- Encapsulate state changes through domain behavior; avoid indiscriminate setters, unnecessary mutable state, ambiguous
+  boolean parameters, speculative abstractions, inheritance hierarchies, and premature optimization.
 - Explain non-obvious decisions in comments rather than restating code.
 
 ## Architecture
 
-Organize by business module using hexagonal architecture and Spring Modulith. The following is a reference structure,
-not mandatory scaffolding:
+Organize by business module using hexagonal architecture and Spring Modulith. Use this reference structure without
+creating empty packages or unnecessary files:
 
 ```text
 module/
-├── api/                         # Public intermodule contracts, when needed
+├── api/                       # Public intermodule contracts, when needed
 ├── domain/
-│   ├── model/
-│   └── exception/
 ├── application/
 │   ├── port/{in,out}/
-│   ├── command/
-│   └── service/
+│   ├── service/
+│   └── exception/
 └── infrastructure/
-    ├── web/{controller,dto}/
-    ├── persistence/{entity,repository,adapter,mapper}/
-    └── config/
+    ├── config/
+    ├── persistence/
+    ├── security/
+    └── web/
 ```
 
-### Domain and Application
+Keep Domain and Infrastructure packages cohesive and relatively flat; subdivide only when justified. Keep closely
+related
+persistence classes together to preserve package-private access where practical.
 
-Both layers use plain Java and remain independent of Spring, JPA, HTTP, and Infrastructure. Domain must not depend on
-Application.
+### Layer Responsibilities
 
+- Domain and Application are plain Java, independent of Spring, JPA, HTTP, and Infrastructure. Domain must not depend on
+  Application.
 - Domain owns entities, value objects, invariants, behavior, and domain exceptions. Validate invariants during
-  construction and state changes. Use domain services only for business behavior that does not naturally belong to a
-  domain object.
-- Application owns use cases, orchestration, input/output ports, commands, and results. Use small, cohesive contracts
-  and keep technical details and HTTP DTOs outside the core.
-- Infrastructure implements ports and owns framework integration, controllers, DTOs, persistence, mappers, security,
-  email, configuration, transactions, and HTTP exception handling.
-- Register Application Services as Spring beans through Infrastructure configuration using standard Spring mechanisms.
-  Do not put Spring annotations in the core or use field injection.
+  construction
+  and state changes. Use domain services only for behavior that does not naturally belong to a domain object.
+- Application owns use cases, orchestration, ports, commands, and results. Keep contracts cohesive and technical details
+  outside the core.
+- Infrastructure implements ports and owns framework integration, HTTP DTOs, persistence, security, email,
+  configuration,
+  transactions, and HTTP exception translation. Register application services through Infrastructure configuration.
 
 ### Transactions
 
-Define transaction boundaries at the Infrastructure boundary around complete application use cases. Ensure multi-step
-operations are atomic when required, with explicit rollback behavior. Avoid fragmented transaction ownership and
-unnecessary distributed coordination. Verify that transaction behavior is actually applied.
+Define transaction boundaries in Infrastructure around complete application use cases. Preserve the authentication
+`TransactionTemplate` decorator with read-only and write templates and `READ_COMMITTED` write isolation. Elsewhere,
+programmatic or declarative transactions are acceptable when the core stays independent. Ensure required atomicity,
+correct commit and rollback behavior, and effective transaction boundaries; avoid fragmented ownership.
 
 ### Module Boundaries
-
-Initial modules:
 
 - `identity`: users, profiles, authentication, authorization, and account management.
 - `catalog`: examination types, schemas, definitions, associations, and catalog rules.
 - `records`: examination records, results, history, and initial trend queries.
 
-Modules own their responsibilities and persistence implementations. Communicate through public Java contracts in `api`
-packages when needed, using Spring Modulith `@NamedInterface` metadata outside core classes. Never access another
-module's internal repositories, JPA entities, or services. Avoid cycles and internal HTTP calls; prefer synchronous
-calls for straightforward interactions.
+Communicate through public Java contracts in `api` packages as needed, using Spring Modulith `@NamedInterface` metadata
+outside core classes. Never access another module's internal services, repositories, or JPA entities. Avoid cycles and
+internal HTTP calls; prefer synchronous calls for straightforward interactions.
 
-`records` may consume public `catalog` contracts. Provide the authenticated user identifier through an appropriate
-application boundary. Account deletion may require `identity` to coordinate cleanup through public APIs of modules
-owning user data. Define exact contracts when implementing the relevant functionality.
+`records` may consume public `catalog` contracts. Pass the authenticated user identifier through an appropriate
+application
+boundary. Coordinate account deletion through public APIs of modules owning user data when needed.
 
-Introduce module events only when justified. When using the persistent Event Publication Registry, manage its required
-database schema through Flyway according to the configured Spring Modulith version.
+Retain Spring Modulith's JPA Event Publication Registry and manage its schema through Flyway according to the installed
+version. Introduce module events only when justified; do not create custom registry entities or repositories.
 
 ## Persistence and Database
 
 ### JPA and Domain Separation
 
-- Keep JPA entities, Spring Data repositories, persistence adapters, and mappers in Infrastructure. Access persistence
-  through output ports.
-- Maintain separate domain and JPA models. Prefer explicit mapping; do not introduce mapping libraries without approval.
-- Never expose JPA entities through application ports or public module APIs. Keep ORM lifecycle and fetch strategies
-  outside domain models.
-- Avoid unnecessary bidirectional relationships, N+1 queries, and loading excessive object graphs. Use queries
-  appropriate to each use case.
+- Keep separate domain and JPA models. Access persistence through output ports; never expose JPA entities through ports
+  or
+  public module APIs. Keep ORM lifecycle and fetch strategies outside the core.
+- Prefer explicit mapping within JPA entities for simple conversions and updates. Mapping must only transfer state, not
+  decide business behavior. Use separate mappers when complexity justifies them; no mapping libraries without approval.
+- Preserve managed entities and use dirty checking where appropriate. Use `flush()` and `saveAndFlush()` where required
+  for SQL ordering, constraints, or identifier retrieval; do not treat flush as commit.
+- Avoid unnecessary bidirectional relationships, N+1 queries, and excessive object graphs. Query according to use-case
+  needs.
 
 ### Identifier Generation
 
-PostgreSQL generates independent entity primary keys using its native `UUID` type and `DEFAULT uuidv7()`. Use
-`java.util.UUID` in Java.
+PostgreSQL generates independent business entity primary keys using native `UUID` and `DEFAULT uuidv7()`; use
+`java.util.UUID`.
 
-- Independent keys: `app_user`, `exam_type`, `exam_schema`, `exam_definition`, `exam_record`, `exam_result`, and
-  `auth_session`
-  and `refresh_token`.
-- Shared key: `profile.user_id` references `app_user.id`.
-- Composite key: `exam_schema_definition` uses `(schema_id, definition_id)`. Shared and composite keys reuse existing
-  identifiers; do not generate new ones for them.
-- Do not generate database-managed identifiers in Java or Hibernate, use external UUID generators, or supply explicit
-  IDs for new independent entities without approval.
-- New domain entities with database-generated IDs may exist without a persistent identifier. Reconstructed persisted
-  entities must have a valid, stable identifier.
-- Configure Hibernate to retrieve database-generated identifiers on insertion, using a mapping compatible with the
-  project's Hibernate version and PostgreSQL defaults. Do not use `GenerationType.UUID` or assume `GenerationType.AUTO`
-  delegates UUID generation to PostgreSQL.
-- Return generated identifiers or persisted domain models through persistence ports. Ensure identifiers are available
-  before dependent inserts require them. Verify the mapping and identifier retrieval with PostgreSQL integration tests.
-- Do not modify persisted identifiers or treat UUIDs as authorization mechanisms.
+- Independent keys: `app_user`, `exam_type`, `exam_schema`, `exam_definition`, `exam_record`, `exam_result`,
+  `auth_session`, `refresh_token`.
+- Shared key: `profile.user_id` references `app_user.id`. Composite key: `exam_schema_definition` uses
+  `(schema_id, definition_id)`.
+- Do not generate database-managed IDs in Java or Hibernate or supply explicit IDs for new independent entities without
+  approval.
+- New domain entities may lack a persistent ID; reconstructed entities must have a stable ID. Never modify persisted IDs
+  or treat UUIDs as authorization mechanisms.
+- Preserve the compatible Hibernate mapping that retrieves database-generated IDs; do not use `GenerationType.UUID` or
+  assume `GenerationType.AUTO` delegates to PostgreSQL. Return generated IDs or persisted domain models through ports
+  before dependent inserts require them. Verify retrieval with PostgreSQL integration tests.
+- Framework-owned tables follow their own compatible mappings, not business entity ID conventions.
 
 ### Flyway and Schema
 
-- Flyway is authoritative for tables, defaults, constraints, indexes, and triggers. Do not use Hibernate automatic
-  schema creation or updates (`create`, `create-drop`, `update`).
-- `V1__initial_schema.sql` is the applied PostgreSQL 18 baseline. Do not edit or reformat applied migrations; use a new
-  versioned migration for subsequent changes.
-- Preserve schema conventions and referential integrity. Do not change schema or constraints without approval.
-- Store examination dates separately from creation timestamps; use appropriate numeric types for laboratory results.
+- Flyway is authoritative for tables, defaults, constraints, indexes, and triggers. Keep Hibernate schema generation
+  disabled (`ddl-auto=none`); never use `create`, `create-drop`, or `update`.
+- During initial development, before the first production deployment, `V1__initial_schema.sql` may be revised repeatedly
+  for approved schema changes. Recreate disposable local databases and volumes when necessary, without deleting data
+  that
+  must be preserved. Never reset production or shared databases.
+- After the first production deployment, do not edit applied migrations; use new versioned migrations for schema
+  changes.
+- Preserve schema conventions and referential integrity. Obtain approval for schema changes. Store examination dates
+  separately from creation timestamps and use appropriate numeric types for laboratory results.
 
 ### Examination Rules
 
-`ExamType`, `ExamSchema`, `ExamDefinition`, `ExamRecord`, and `ExamResult` must respect the existing schema and
-relationships. A record may contain only definitions belonging to its selected schema. Enforce configured value types,
-required and optional fields, numeric boundaries, decimal precision, text constraints, and catalog activation rules.
-Preserve historical data when catalog entries become inactive.
+Respect existing examination relationships. Records may contain only definitions belonging to the selected schema.
+Enforce value types, required/optional fields, numeric boundaries, decimal precision, text constraints, and activation
+rules. Preserve historical data when catalog entries become inactive.
 
-PostgreSQL triggers will apply and protect `structure_locked` flags for schemas and definitions. Review exact locking
-rules before implementing them through a new Flyway migration, before enabling features that depend on locking. Preserve
-the distinction between protected structural attributes and editable descriptive or activation attributes. Do not
-introduce competing locking mechanisms without reviewing the design.
+Use PostgreSQL triggers to apply and protect `structure_locked` flags for schemas and definitions. Review exact rules
+before implementing locking-dependent features; distinguish protected structural attributes from editable descriptive
+or activation attributes. Do not introduce competing locking mechanisms without review.
 
 ### Account Deletion
 
-Do not use `ON DELETE CASCADE` for account deletion in the initial implementation. Application must coordinate
-authorized deletion of dependent user-owned data, including refresh tokens and authentication sessions, in referential
-order within an appropriate transaction, preserving shared catalog data. Do not change foreign-key deletion behavior
-without approval.
+Do not use `ON DELETE CASCADE` for initial account deletion. Application coordinates authorized deletion of user-owned
+data,
+including refresh tokens and sessions, in referential order within an appropriate transaction, preserving shared catalog
+data. Do not change foreign-key deletion behavior without approval.
 
 ## REST API, Validation, and Errors
 
-- Keep controllers thin and delegate through input ports. Follow REST conventions, agreed endpoints and DTO contracts,
-  and appropriate HTTP methods and status codes. Do not expose domain or JPA entities directly over HTTP.
+- Keep controllers thin and delegate through input ports. Follow agreed REST endpoints, DTO contracts, methods, and
+  status
+  codes. Do not expose domain or JPA entities directly over HTTP.
 - Validate request structure with Jakarta Bean Validation, invariants in Domain, external checks in Application, and
-  integrity through database constraints. Do not rely exclusively on frontend or database validation; avoid unnecessary
-  duplication.
-- Use meaningful domain/application exceptions, generally unchecked, without Spring HTTP dependencies in the core. Avoid
-  unnecessary exception hierarchies and exceptions for ordinary control flow.
-- Centralize HTTP exception translation in Infrastructure using `@RestControllerAdvice`, `@ExceptionHandler`, and Spring
-  `ProblemDetail` (RFC 9457). Preserve consistent validation and error contracts; do not expose sensitive data, stack
-  traces, SQL errors, or credentials.
+  integrity with database constraints. Avoid unnecessary duplication.
+- Use meaningful unchecked domain/application exceptions without HTTP dependencies in the core; avoid exceptions for
+  ordinary control flow.
+- Translate errors in Infrastructure using `@RestControllerAdvice`, `@ExceptionHandler`, and Spring `ProblemDetail`
+  (RFC 9457). Use Spring Security handlers for filter-level failures and stable problem types to distinguish errors.
+  Evolve general error handling as needed; never expose sensitive data, credentials, SQL errors, or stack traces.
 
 ## Security and Privacy
 
-- Use first-party JWT authentication with Spring Security OAuth2 Resource Server and Spring's `JwtEncoder` and
-  `JwtDecoder`. Avoid custom JWT authentication filters; keep HTTP authentication stateless without `HttpSession`.
-- Enforce role-based authorization and resource ownership at the backend. Never trust request identifiers or frontend
-  guards as proof of ownership.
+### Authentication and Credentials
 
-### Credentials and Tokens
-
-- Encode passwords with BCrypt. Sign access JWTs with HS256 using an independently generated secret of at least 256
-  bits.
-  Restrict the accepted algorithm and validate signature, expiration, issuer, and audience. Include the user identifier,
-  session identifier, and necessary authorization claims; exclude sensitive personal data.
-- Access tokens expire after 15 minutes. Generate opaque refresh tokens with `SecureRandom` (256 bits), storing only
-  their SHA-256 hashes. Refresh tokens expire after 30 days, renewed on each rotation, with no absolute session limit.
-  Retain consumed token hashes for reuse detection while the session can be renewed. Do not persist access tokens.
-- Configure token lifetimes through application properties and load signing secrets from environment variables.
-
-### Authentication Contracts
-
-- Web: `POST /api/web/auth/login`, `POST /api/web/auth/refresh`, and `POST /api/web/auth/logout`. Transport both tokens
-  exclusively through HttpOnly cookies; never expose them in response bodies or to browser JavaScript.
-- Future Mobile: `POST /api/mobile/auth/login`, `POST /api/mobile/auth/refresh`, and `POST /api/mobile/auth/logout`.
-  Use Bearer access tokens and refresh tokens in request bodies; return issued tokens in JSON. Mobile stores access
-  tokens in memory and refresh tokens in encrypted storage backed by the platform keystore. Do not implement Mobile
-  adapters until requested.
-- Share `GET /api/auth/me` and business endpoints. Use a Spring Security token resolver for cookie or Bearer access
-  tokens as applicable, rejecting ambiguous sources. Keep transport and response handling in Infrastructure and share
-  use cases. Enforce the session's client type when renewing or revoking sessions; Mobile flows must not accept cookies.
-- Refresh must work without a valid access token. Ensure JWT authentication filters do not reject renewal because an
-  expired access token is present. Validate the refresh token independently.
-- Web clients initialize with `/api/auth/me`, attempt refresh on `401`, and retry `/api/auth/me` once after success.
-  During
-  navigation, refresh only when necessary and retry eligible failed requests once. Never refresh recursively or treat
-  network, server, authorization, or CSRF failures as expired credentials.
+- Preserve the existing application-coordinated credential authentication, including dummy password verification for
+  unknown users. Do not introduce `UserDetailsService` or replace the login flow without approval.
+- Use Argon2id with Password4j and its native pepper support for passwords: 19,456 KiB memory, 2 iterations, parallelism
+  1,
+  random 16-byte salt, 32-byte hash, and an independently generated 256-bit secret pepper. No BCrypt fallback, pepper
+  rotation, or versioning at this stage. Validate secret configuration at startup; never persist or log the pepper.
+- Preserve native Spring Security JWT authentication with `JwtEncoder`, `JwtDecoder`, and the explicitly configured
+  native
+  filter; do not introduce custom JWT filters or bypass CSRF through Resource Server configuration. No HTTP sessions.
+- Sign access JWTs with HS256 using an independent random 256-bit signing secret. Restrict the algorithm and validate
+  signature, expiration, issuer, and audience. Include user and session identifiers and necessary authorization claims,
+  not sensitive personal data.
+- Access tokens expire after 15 minutes. Generate opaque refresh tokens with `SecureRandom` (256 bits); store only
+  SHA-256
+  hashes. Refresh tokens expire after 30 days, renewed on rotation, with no absolute session limit. Retain consumed
+  token
+  hashes for reuse detection while the session can be renewed. Do not persist access tokens.
+- Configure token lifetimes through application properties and load secrets from environment variables or external
+  secret
+  configuration. Enforce role-based authorization and ownership on the backend; never trust frontend guards or request
+  IDs.
 
 ### Session Management
 
-- Each login creates an independent session with its own refresh token family and at most one unconsumed refresh token.
-  Rotate by consuming the current token
-  and issuing a new one atomically. Use JPA `PESSIMISTIC_WRITE` on the session and recheck token/session state under the
-  lock; coordinate revocation with rotation using the same locking discipline.
-- Presentation of a known expired or consumed refresh token revokes the entire session. Reject unknown tokens without
-  revoking unrelated sessions. A revoked session must never renew; persist revocation even when returning an error.
-- Logout revokes only the current session and clears Web authentication cookies. Previously issued access tokens may
-  remain valid until their 15-minute expiration; do not introduce a JWT blocklist without approval.
-- Frontend integration must coordinate refreshes through RxJS Single Flight within a tab and Web Locks across tabs of
-  the same origin, rechecking authentication after acquiring the lock. Implement these in the frontend later. A lost
-  rotation response may require re-login; do not weaken reuse detection to avoid this case.
+- Each login creates an independent session with at most one unconsumed refresh token. Consume and replace it
+  atomically.
+  Use `PESSIMISTIC_WRITE` on the session and recheck token/session state under the lock; serialize revocation with
+  rotation.
+- Known expired or consumed refresh tokens presented for renewal revoke the entire session. Reject unknown tokens
+  without
+  revoking unrelated sessions. Persist revocation even when returning an authentication error; translate rejection to
+  HTTP
+  outside the transaction boundary.
+- During JWT authentication, verify the enabled user, session existence, ownership and non-revocation, and retrieve the
+  current role in one database query. Reject tokens for revoked sessions on subsequent authentication, regardless of
+  remaining token lifetime. No JWT blocklist or additional session infrastructure without approval.
+- Logout is idempotent, revokes only the current session, and clears Web authentication cookies. A valid access token
+  identifies the session preferentially; otherwise use the refresh token when possible, including a known consumed
+  token.
+  Preserve rejection of ambiguous credentials and the original revocation timestamp.
+
+### Authentication Contracts
+
+- Web: `POST /api/web/auth/login`, `/api/web/auth/refresh`, `/api/web/auth/logout`. Transport both tokens exclusively in
+  HttpOnly cookies; never expose them in response bodies or to browser JavaScript.
+- Future Mobile: corresponding `POST /api/mobile/auth/{login,refresh,logout}` endpoints; Bearer access tokens and
+  refresh
+  tokens in request bodies, issued tokens in JSON. Store access tokens in memory and refresh tokens in encrypted storage
+  backed by the platform keystore. Do not implement Mobile adapters until requested.
+- Share `GET /api/auth/me` and business endpoints. Resolve cookie or Bearer access tokens using native Spring Security
+  components where applicable; reject ambiguous sources. Share use cases, keep transport in Infrastructure, enforce
+  session
+  client type on renewal/revocation, and never accept cookies in Mobile flows.
+- Refresh and logout must work without a valid access token. Do not let an expired access token prevent renewal;
+  validate
+  refresh credentials independently.
+- Web clients initialize with `/api/auth/me`, refresh on eligible `401` responses, and retry once. Never refresh
+  recursively
+  or treat network, server, authorization, or CSRF failures as expired credentials. Coordinate refreshes through RxJS
+  Single
+  Flight within a tab and Web Locks across tabs, rechecking authentication after locking. A lost rotation response may
+  require re-login; do not weaken reuse detection. Implement frontend integration when requested.
 
 ### Web Security
 
-- Production Web uses `https://www.hemycare.com` (Cloudflare Pages, Angular SSG + CSR) and directly calls
-  `https://api.hemycare.com` (Cloudflare proxy, AWS Lightsail, Nginx). These are same-site but cross-origin. Do not
-  introduce a Pages Functions proxy or SSR for this architecture. Mobile will use the same API host.
-- Authentication cookies are host-only (omit Domain), HttpOnly, Secure in production, and SameSite=Lax. Use `/api`
-  for the access cookie and `/api/web/auth` for the refresh cookie. Align cookie lifetimes with token expiration and
-  match their scope when clearing them.
-- Configure credentialed CORS with explicit trusted frontend origins and necessary methods and headers; never allow
-  arbitrary origins. Handle preflight before authentication and configure development origins separately.
-- Use Spring Security CSRF protection for cookie-based flows, including login, refresh, and logout. Expose the CSRF
-  token through a dedicated endpoint or explicit response contract for the cross-origin Angular client; do not share
-  authentication cookies across subdomains. Support obtaining the CSRF token before login and renewing it when required
-  after login/logout. Angular must send credentials and the CSRF header only to the trusted API. Exempt only flows
-  that cannot authenticate using cookies; never exempt a request solely because it claims to be Mobile.
-- Require HTTPS in production, including the connection to the origin. Use `Cache-Control: no-store` for token and
-  sensitive data responses and prevent intermediary caching.
-- Return consistent `ProblemDetail` responses for security failures (`401` for authentication, `403` for authorization
-  or CSRF), using Spring Security handlers for filter-level errors. Return `404` for unmatched endpoints and `405` for
-  unsupported methods when routing is reached; security may reject requests earlier. Never redirect API errors to HTML.
+- Production Web: `https://www.hemycare.com` (Cloudflare Pages, Angular SSG + CSR) calls `https://api.hemycare.com`
+  (Cloudflare proxy, AWS Lightsail, Nginx). Same-site, cross-origin. No Pages Functions proxy or SSR; Mobile uses the
+  same API host.
+- Authentication cookies: host-only (omit Domain), HttpOnly, Secure in production, SameSite=Lax. Access path `/api`,
+  refresh
+  path `/api/web/auth`. Align cookie lifetimes with token expiration and match scope when clearing cookies.
+- Use credentialed CORS with explicit trusted origins and necessary methods/headers. Handle preflight before
+  authentication;
+  configure local origins separately. Never allow arbitrary origins.
+- Preserve Spring Security CSRF protection for cookie flows, including login, refresh, and logout. Use the HttpOnly CSRF
+  cookie (`__Host-hemycare_csrf` in production, Path `/`) and dedicated `GET /api/web/auth/csrf` endpoint returning the
+  masked token. Preserve `X-XSRF-TOKEN`, renew after login/logout, and send credentials/header only to the trusted API.
+  Exempt only flows that cannot authenticate with cookies, never solely because a request claims to be Mobile.
+- Require HTTPS in production, including origin connections. Use `Cache-Control: no-store` for token and sensitive
+  responses
+  and prevent intermediary caching.
+- Return consistent `ProblemDetail` errors: `401` authentication, `403` authorization/CSRF/CORS; distinguish problem
+  types.
+  Use generic authentication failures. Return `404`/`405` when routing is reached; security may reject earlier. Never
+  redirect API errors to HTML.
 
-### Security and Data Protection
+### Data Protection
 
-- Protect authentication, verification, and reset tokens. Never hardcode credentials or commit `.env` files.
-- Do not disable security protections for convenience. Prefer parameterized persistence operations.
-- Follow LGPD-oriented privacy and data minimization. Never log credentials, tokens, sensitive personal data, or
-  laboratory results.
+Protect authentication, verification, and reset tokens. Never hardcode credentials, commit `.env` files, or disable
+security
+for convenience. Use parameterized persistence operations. Follow LGPD-oriented privacy and data minimization; never log
+credentials, tokens, sensitive personal data, or laboratory results.
 
 ## Configuration and Observability
 
-- Preserve `application.yml`, profile-specific configuration, and environment-variable secrets. Separate local, test,
-  and production environments.
-- Keep Docker Compose and Testcontainers aligned on `postgres:18`, not `latest`. Preserve the PostgreSQL 18 storage
-  layout (`/var/lib/postgresql`). Do not reset databases, remove persistent volumes, or change production configuration
-  without approval.
-- Use Spring logging and meaningful diagnostic context for unexpected failures. Avoid `System.out.println` and excessive
-  logging. Keep observability and infrastructure proportional to current needs.
+- Preserve YAML configuration, profiles, and external secrets. Separate local, test, and production environments.
+- Keep Docker Compose and Testcontainers aligned on `postgres:18`, not `latest`, and preserve `/var/lib/postgresql`
+  storage
+  layout. Local disposable resets follow the Flyway policy; obtain explicit approval before other destructive operations
+  or production configuration changes.
+- Use Spring logging and meaningful diagnostic context for unexpected failures. Avoid `System.out.println`, excessive
+  logging,
+  and disproportionate observability infrastructure.
 
-## Testing
+## Testing and Completion
 
-- Use existing tools. Prefer focused unit tests for domain rules and use cases and integration tests for persistence,
-  transactions, authentication, authorization, and integrity.
-- Use PostgreSQL 18 through Testcontainers with the Flyway-managed schema. Do not substitute an in-memory database for
-  PostgreSQL-specific behavior.
-- Verify database-generated UUID v7 IDs without explicit input, Hibernate retrieval of generated IDs, shared/composite
-  keys, dependent persistence, and transaction rollback.
-- Test JWT validation, cookie attributes, CORS/preflight, CSRF, resource ownership, token expiration and rotation,
-  concurrent refreshes, durable reuse revocation, session isolation, and logout. Verify Web tokens are never exposed
-  in JSON and renewal works with expired or absent access tokens.
-- Test migrations and triggers that enforce business invariants. Verify module boundaries with Spring Modulith when
-  relevant.
-- Do not bypass failing tests or integrity mechanisms. Report environment failures separately from application failures.
-  Deferred testing strategy decisions do not excuse leaving critical behavior unverified.
-
-## Scope and Completion
-
-- Implement only requested functionality and modify only relevant files. Preserve architecture, schema, module
-  boundaries, API contracts, and established conventions.
-- Do not introduce speculative features, empty scaffolding, new infrastructure, or unrelated refactoring. Obtain
-  approval for significant architectural changes, dependencies, and migrations; explain trade-offs and clarify ambiguity
-  affecting security, architecture, or behavior.
-- Before completion, compile using the configured toolchain, run relevant Gradle tasks and tests, verify affected module
-  boundaries and core independence, check JPA mappings against Flyway, and review security, validation, transactions,
-  errors, and the final diff.
-- Remove unused imports and avoid new warnings or unnecessary complexity. Report actual validations and known
-  limitations; never claim checks that were not performed.
+- Use focused unit tests for domain rules and use cases and integration tests for persistence, transactions,
+  authentication,
+  authorization, and integrity. Use PostgreSQL 18 via Testcontainers with Flyway, not an in-memory substitute.
+- Verify generated UUID v7 IDs, shared/composite keys, dependent persistence, migrations, triggers, and rollback.
+- Test password hashing and secret validation, JWT and session validation, cookies, CORS/preflight, CSRF, resource
+  ownership,
+  expiration, rotation, concurrent refresh, durable reuse revocation, session isolation, and logout. Verify Web tokens
+  never
+  appear in JSON and refresh works without a valid access token.
+- Verify module boundaries with Spring Modulith and core independence. Do not bypass failing tests or integrity
+  mechanisms;
+  distinguish environment failures from application failures.
+- Implement only requested functionality and modify relevant files. Preserve established architecture, schema, and
+  contracts.
+  Obtain approval for significant architectural, dependency, or schema changes; clarify material security or behavior
+  ambiguity.
+- Before completion, compile with the configured toolchain, run relevant Gradle tasks/tests, verify JPA mappings against
+  Flyway, review security, validation, transactions, errors, and the final diff. Remove unused imports and avoid new
+  warnings.
+  Report actual validations and known limitations; never claim checks that were not performed.
 
 Prioritize correctness and security, business rules and data integrity, architectural boundaries, readability and
 maintainability, simplicity and consistency, and evidence-based performance improvements, in that order.
