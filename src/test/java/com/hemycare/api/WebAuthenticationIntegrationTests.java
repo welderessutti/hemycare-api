@@ -72,10 +72,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "management.endpoints.web.exposure.include=health,info",
-        // Flyway V1 has no event registry tables. Validate the mappings this feature uses.
-        "spring.autoconfigure.exclude="
-                + "org.springframework.modulith.events.jpa.JpaEventPublicationAutoConfiguration,"
-                + "org.springframework.modulith.events.config.EventPublicationAutoConfiguration",
         "spring.jpa.hibernate.ddl-auto=validate"
 })
 @AutoConfigureMockMvc

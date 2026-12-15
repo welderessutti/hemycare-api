@@ -38,19 +38,7 @@ class AccessJwtConfiguration {
 
     @Bean
     SecretKey accessJwtSigningKey(AuthenticationProperties properties) {
-        if (properties.signingSecret() == null || properties.signingSecret().isBlank()) {
-            throw new IllegalStateException("HEMYCARE_JWT_SECRET is required");
-        }
-        byte[] key;
-        try {
-            key = Base64.getDecoder().decode(properties.signingSecret());
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalStateException("HEMYCARE_JWT_SECRET must be Base64-encoded");
-        }
-        if (key.length < 32) {
-            throw new IllegalStateException("HEMYCARE_JWT_SECRET must contain at least 32 decoded bytes");
-        }
-        return new SecretKeySpec(key, "HmacSHA256");
+        return new SecretKeySpec(Base64.getDecoder().decode(properties.signingSecret()), "HmacSHA256");
     }
 
     @Bean

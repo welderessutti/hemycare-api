@@ -3,6 +3,7 @@ package com.hemycare.api.identity.infrastructure.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.net.URI;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
@@ -12,7 +13,7 @@ public record AuthenticationProperties(String signingSecret, String passwordPepp
                                        Duration accessLifetime, Duration refreshLifetime, boolean secureCookies,
                                        List<String> allowedOrigins) {
     public AuthenticationProperties {
-        requireValidPepper(passwordPepper, signingSecret);
+        requireIndependentSecrets(passwordPepper, signingSecret);
         if (issuer == null || issuer.isBlank() || audience == null || audience.isBlank()) {
             throw new IllegalArgumentException("JWT issuer and audience are required");
         }
@@ -29,22 +30,31 @@ public record AuthenticationProperties(String signingSecret, String passwordPepp
         }
     }
 
-    private static void requireValidPepper(String pepper, String signingSecret) {
+    private static void requireIndependentSecrets(String pepper, String signingSecret) {
         if (pepper == null || pepper.length() != 44) {
             throw new IllegalArgumentException("HEMYCARE_PASSWORD_PEPPER requires 32 bytes in padded Base64");
         }
-        byte[] decoded;
-        try {
-            decoded = Base64.getDecoder().decode(pepper);
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("HEMYCARE_PASSWORD_PEPPER must be Base64-encoded");
-        }
-        if (decoded.length != 32 || !Base64.getEncoder().encodeToString(decoded).equals(pepper)) {
+        byte[] pepperBytes = decodeSecret(pepper, "HEMYCARE_PASSWORD_PEPPER");
+        if (pepperBytes.length != 32 || !Base64.getEncoder().encodeToString(pepperBytes).equals(pepper)) {
             throw new IllegalArgumentException("HEMYCARE_PASSWORD_PEPPER requires 32 bytes in canonical Base64");
         }
-        if (pepper.equals(signingSecret)
-                || Base64.getEncoder().withoutPadding().encodeToString(decoded).equals(signingSecret)) {
+        if (signingSecret == null || signingSecret.isBlank()) {
+            throw new IllegalArgumentException("HEMYCARE_JWT_SECRET is required");
+        }
+        byte[] signingKey = decodeSecret(signingSecret, "HEMYCARE_JWT_SECRET");
+        if (signingKey.length < 32) {
+            throw new IllegalArgumentException("HEMYCARE_JWT_SECRET must contain at least 32 decoded bytes");
+        }
+        if (MessageDigest.isEqual(pepperBytes, signingKey)) {
             throw new IllegalArgumentException("Password pepper and JWT signing key must be independent");
+        }
+    }
+
+    private static byte[] decodeSecret(String encoded, String name) {
+        try {
+            return Base64.getDecoder().decode(encoded);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException(name + " must be Base64-encoded");
         }
     }
 

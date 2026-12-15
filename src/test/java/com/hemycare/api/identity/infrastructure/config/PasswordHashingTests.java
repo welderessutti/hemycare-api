@@ -81,11 +81,7 @@ class PasswordHashingTests {
     @Test
     void rejectsMissingInvalidOrSharedPepperAtStartup(CapturedOutput output) {
         String signingSecret = secret(32);
-        var runner = new ApplicationContextRunner().withUserConfiguration(PropertiesConfiguration.class)
-                .withPropertyValues("hemycare.auth.signing-secret=" + signingSecret,
-                        "hemycare.auth.issuer=https://example.test", "hemycare.auth.audience=test",
-                        "hemycare.auth.access-lifetime=15m", "hemycare.auth.refresh-lifetime=30d",
-                        "hemycare.auth.allowed-origins[0]=https://example.test");
+        var runner = propertiesRunner().withPropertyValues("hemycare.auth.signing-secret=" + signingSecret);
         runner.run(context -> assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(IllegalArgumentException.class));
         for (String invalid : List.of("", "!".repeat(44), secret(31), secret(33), pepper.substring(0, 43), signingSecret)) {
             runner.withPropertyValues("hemycare.auth.password-pepper=" + invalid)
@@ -103,6 +99,45 @@ class PasswordHashingTests {
             assertThat(encoder.matches(PASSWORD, configured.encode(PASSWORD))).isTrue();
         });
         assertThat(output.getAll()).doesNotContain(pepper, signingSecret);
+    }
+
+    @Test
+    void rejectsEquivalentSigningKeyEncodingsAtStartup(CapturedOutput output) {
+        // A 32-byte input leaves two unused bits in the last Base64 digit. Java ignores them on decode.
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        String unpadded = pepper.substring(0, 43);
+        char alternate = alphabet.charAt(alphabet.indexOf(pepper.charAt(42)) + 1);
+        String noncanonical = pepper.substring(0, 42) + alternate + "=";
+        var runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper);
+        for (String equivalent : List.of(unpadded, noncanonical)) {
+            assertThat(Base64.getDecoder().decode(equivalent)).isEqualTo(Base64.getDecoder().decode(pepper));
+            runner.withPropertyValues("hemycare.auth.signing-secret=" + equivalent)
+                    .run(context -> assertThat(context.getStartupFailure())
+                            .hasRootCauseMessage("Password pepper and JWT signing key must be independent"));
+            assertThat(output.getAll()).doesNotContain(equivalent, pepper);
+        }
+    }
+
+    @Test
+    void preservesSigningSecretRequirementsAtStartup() {
+        var runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper);
+        runner.run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage("HEMYCARE_JWT_SECRET is required"));
+        for (String invalid : List.of("", "!", secret(31))) {
+            runner.withPropertyValues("hemycare.auth.signing-secret=" + invalid)
+                    .run(context -> assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalArgumentException.class));
+        }
+        for (String valid : List.of(secret(32).substring(0, 43), secret(64))) {
+            runner.withPropertyValues("hemycare.auth.signing-secret=" + valid)
+                    .run(context -> assertThat(context).hasNotFailed());
+        }
+    }
+
+    private static ApplicationContextRunner propertiesRunner() {
+        return new ApplicationContextRunner().withUserConfiguration(PropertiesConfiguration.class)
+                .withPropertyValues("hemycare.auth.issuer=https://example.test", "hemycare.auth.audience=test",
+                        "hemycare.auth.access-lifetime=15m", "hemycare.auth.refresh-lifetime=30d",
+                        "hemycare.auth.allowed-origins[0]=https://example.test");
     }
 
     private static String secret(int bytes) {
