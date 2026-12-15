@@ -1,6 +1,6 @@
 package com.hemycare.api.identity.infrastructure.config;
 
-import com.hemycare.api.identity.application.AuthenticationUseCases;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.Role;
 import org.springframework.transaction.PlatformTransactionManager;

@@ -1,7 +1,7 @@
 package com.hemycare.api.identity.infrastructure.security;
 
-import com.hemycare.api.identity.application.AccessTokenIssuer;
-import com.hemycare.api.identity.application.AuthenticationUseCases.AccessIdentity;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.AccessIdentity;
+import com.hemycare.api.identity.application.port.out.AccessTokenIssuer;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
 import org.springframework.context.annotation.Bean;

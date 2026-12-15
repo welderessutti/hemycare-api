@@ -1,7 +1,7 @@
 package com.hemycare.api.identity.infrastructure.persistence;
 
-import com.hemycare.api.identity.application.AuthenticationSessions;
-import com.hemycare.api.identity.application.UserAccounts;
+import com.hemycare.api.identity.application.port.out.AuthenticationSessions;
+import com.hemycare.api.identity.application.port.out.UserAccounts;
 import com.hemycare.api.identity.domain.AuthSession;
 import com.hemycare.api.identity.domain.Profile;
 import com.hemycare.api.identity.domain.RefreshToken;

@@ -1,7 +1,7 @@
 package com.hemycare.api;
 
-import com.hemycare.api.identity.application.AuthenticationUseCases;
-import com.hemycare.api.identity.application.AuthenticationUseCases.Credentials;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.Credentials;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.domain.ClientType;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;

@@ -1,6 +1,6 @@
 package com.hemycare.api.identity.infrastructure.security;
 
-import com.hemycare.api.identity.application.RefreshTokenSecrets;
+import com.hemycare.api.identity.application.port.out.RefreshTokenSecrets;
 import com.hemycare.api.identity.domain.RefreshTokenHash;
 
 import java.nio.charset.StandardCharsets;

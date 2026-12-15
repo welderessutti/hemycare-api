@@ -5,7 +5,6 @@ import com.hemycare.api.identity.domain.ClientType;
 import jakarta.persistence.*;
 
 import java.time.Instant;
-import java.util.Objects;
 import java.util.UUID;
 
 @Entity
@@ -46,6 +45,6 @@ class AuthSessionEntity {
     }
 
     AuthSession toDomain() {
-        return new AuthSession(Objects.requireNonNull(id), userId, clientType, createdAt, updatedAt, revokedAt);
+        return AuthSession.restore(id, userId, clientType, createdAt, updatedAt, revokedAt);
     }
 }

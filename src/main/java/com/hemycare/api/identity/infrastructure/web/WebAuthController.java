@@ -1,9 +1,9 @@
 package com.hemycare.api.identity.infrastructure.web;
 
-import com.hemycare.api.identity.application.AuthenticationRejectedException;
-import com.hemycare.api.identity.application.AuthenticationUseCases;
-import com.hemycare.api.identity.application.AuthenticationUseCases.Credentials;
-import com.hemycare.api.identity.application.AuthenticationUseCases.CurrentIdentity;
+import com.hemycare.api.identity.application.exception.AuthenticationRejectedException;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.Credentials;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.CurrentIdentity;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.security.WebAuthentication;

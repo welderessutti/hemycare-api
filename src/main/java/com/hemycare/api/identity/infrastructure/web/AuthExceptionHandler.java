@@ -1,6 +1,6 @@
 package com.hemycare.api.identity.infrastructure.web;
 
-import com.hemycare.api.identity.application.AuthenticationRejectedException;
+import com.hemycare.api.identity.application.exception.AuthenticationRejectedException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;

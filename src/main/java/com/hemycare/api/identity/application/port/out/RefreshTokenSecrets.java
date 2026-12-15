@@ -1,4 +1,4 @@
-package com.hemycare.api.identity.application;
+package com.hemycare.api.identity.application.port.out;
 
 import com.hemycare.api.identity.domain.RefreshTokenHash;
 

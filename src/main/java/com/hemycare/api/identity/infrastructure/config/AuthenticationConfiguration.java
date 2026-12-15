@@ -1,12 +1,12 @@
 package com.hemycare.api.identity.infrastructure.config;
 
-import com.hemycare.api.identity.application.AccessTokenIssuer;
-import com.hemycare.api.identity.application.AuthenticationService;
-import com.hemycare.api.identity.application.AuthenticationSessions;
-import com.hemycare.api.identity.application.AuthenticationUseCases;
-import com.hemycare.api.identity.application.PasswordVerifier;
-import com.hemycare.api.identity.application.RefreshTokenSecrets;
-import com.hemycare.api.identity.application.UserAccounts;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
+import com.hemycare.api.identity.application.port.out.AccessTokenIssuer;
+import com.hemycare.api.identity.application.port.out.AuthenticationSessions;
+import com.hemycare.api.identity.application.port.out.PasswordVerifier;
+import com.hemycare.api.identity.application.port.out.RefreshTokenSecrets;
+import com.hemycare.api.identity.application.port.out.UserAccounts;
+import com.hemycare.api.identity.application.service.AuthenticationService;
 import com.hemycare.api.identity.infrastructure.security.OpaqueRefreshTokens;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;

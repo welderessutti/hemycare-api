@@ -1,5 +1,12 @@
-package com.hemycare.api.identity.application;
+package com.hemycare.api.identity.application.service;
 
+import com.hemycare.api.identity.application.exception.AuthenticationRejectedException;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
+import com.hemycare.api.identity.application.port.out.AccessTokenIssuer;
+import com.hemycare.api.identity.application.port.out.AuthenticationSessions;
+import com.hemycare.api.identity.application.port.out.PasswordVerifier;
+import com.hemycare.api.identity.application.port.out.RefreshTokenSecrets;
+import com.hemycare.api.identity.application.port.out.UserAccounts;
 import com.hemycare.api.identity.domain.*;
 
 import java.time.Clock;
@@ -65,7 +72,8 @@ public final class AuthenticationService implements AuthenticationUseCases {
         RefreshToken current = storedToken.orElseThrow();
         Instant now = now();
         if (current.isExpiredOrUsed(now)) {
-            sessions.update(session.revoke(now));
+            session.revoke(now);
+            sessions.update(session);
             return Optional.empty();
         }
         if (now.isBefore(current.createdAt())) {
@@ -77,10 +85,11 @@ public final class AuthenticationService implements AuthenticationUseCases {
             return Optional.empty();
         }
 
-        sessions.storeConsumption(current.consume(now));
-        AuthSession renewed = session.renewed(now);
-        sessions.update(renewed);
-        return Optional.of(issueTokens(renewed, role.orElseThrow(), now));
+        current.consume(now);
+        sessions.storeConsumption(current);
+        session.renew(now);
+        sessions.update(session);
+        return Optional.of(issueTokens(session, role.orElseThrow(), now));
     }
 
     @Override
@@ -92,7 +101,10 @@ public final class AuthenticationService implements AuthenticationUseCases {
                 : refreshTokens.hash(refreshToken).flatMap(sessions::findSessionId).flatMap(sessions::lock);
 
         session.filter(locked -> locked.isActiveFor(client))
-                .ifPresent(locked -> sessions.update(locked.revoke(now())));
+                .ifPresent(locked -> {
+                    locked.revoke(now());
+                    sessions.update(locked);
+                });
     }
 
     @Override

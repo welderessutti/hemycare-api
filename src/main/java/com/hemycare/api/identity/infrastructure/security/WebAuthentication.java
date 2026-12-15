@@ -1,7 +1,7 @@
 package com.hemycare.api.identity.infrastructure.security;
 
-import com.hemycare.api.identity.application.AuthenticationUseCases.AccessIdentity;
-import com.hemycare.api.identity.application.AuthenticationUseCases.IssuedTokens;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.AccessIdentity;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.IssuedTokens;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;

@@ -1,4 +1,4 @@
-package com.hemycare.api.identity.application;
+package com.hemycare.api.identity.application.port.in;
 
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.Profile;

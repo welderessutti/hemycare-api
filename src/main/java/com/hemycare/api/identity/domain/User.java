@@ -3,12 +3,39 @@ package com.hemycare.api.identity.domain;
 import java.util.Objects;
 import java.util.UUID;
 
-public record User(UUID id, String email, String passwordHash, Role role, boolean enabled) {
-    public User {
-        Objects.requireNonNull(id);
-        Objects.requireNonNull(email);
-        Objects.requireNonNull(passwordHash);
-        Objects.requireNonNull(role);
+public final class User {
+    private final UUID id;
+    private final String email;
+    private final String passwordHash;
+    private final Role role;
+    private final boolean enabled;
+
+    public User(UUID id, String email, String passwordHash, Role role, boolean enabled) {
+        this.id = Objects.requireNonNull(id);
+        this.email = Objects.requireNonNull(email);
+        this.passwordHash = Objects.requireNonNull(passwordHash);
+        this.role = Objects.requireNonNull(role);
+        this.enabled = enabled;
+    }
+
+    public UUID id() {
+        return id;
+    }
+
+    public String email() {
+        return email;
+    }
+
+    public String passwordHash() {
+        return passwordHash;
+    }
+
+    public Role role() {
+        return role;
+    }
+
+    public boolean enabled() {
+        return enabled;
     }
 
     @Override

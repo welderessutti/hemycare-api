@@ -1,7 +1,7 @@
 package com.hemycare.api.identity.infrastructure.security;
 
-import com.hemycare.api.identity.application.AuthenticationRejectedException;
-import com.hemycare.api.identity.application.AuthenticationUseCases;
+import com.hemycare.api.identity.application.exception.AuthenticationRejectedException;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
 import com.hemycare.api.identity.infrastructure.web.AuthProblem;
 import jakarta.servlet.DispatcherType;

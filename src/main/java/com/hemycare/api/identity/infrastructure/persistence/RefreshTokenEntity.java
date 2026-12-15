@@ -8,7 +8,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
-import java.util.Objects;
 import java.util.UUID;
 
 @Entity
@@ -48,7 +47,7 @@ class RefreshTokenEntity {
     }
 
     RefreshToken toDomain() {
-        return new RefreshToken(Objects.requireNonNull(id), sessionId, RefreshTokenHash.fromBytes(tokenHash),
+        return RefreshToken.restore(id, sessionId, RefreshTokenHash.fromBytes(tokenHash),
                 createdAt, expiresAt, usedAt);
     }
 }
