@@ -1,12 +1,14 @@
 package com.hemycare.api.identity.infrastructure.web;
 
 import com.hemycare.api.identity.application.exception.AuthenticationRejectedException;
+import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.Credentials;
 import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.CurrentIdentity;
-import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.domain.ClientType;
+import com.hemycare.api.identity.domain.Profile;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.security.WebAuthentication;
+import com.hemycare.api.identity.infrastructure.security.WebAuthentication.AuthenticatedUser;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -16,10 +18,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.validation.BindingResult;
@@ -29,7 +29,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.LocalDate;
 import java.util.UUID;
 
 import static com.hemycare.api.identity.infrastructure.security.WebAuthentication.WEB_AUTH_PATH;
@@ -47,16 +46,16 @@ class WebAuthController {
     }
 
     @PostMapping(path = WEB_AUTH_PATH + "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<ProblemDetail> login(@Valid @RequestBody LoginRequest body, BindingResult validation,
-                                        HttpServletRequest request, HttpServletResponse response) {
+    ResponseEntity<?> login(@Valid @RequestBody LoginRequest body, BindingResult validation,
+                            HttpServletRequest request, HttpServletResponse response) {
         // Handle validation locally so rejected credentials cannot appear in exception diagnostics.
         if (validation.hasErrors()) {
             return ResponseEntity.badRequest().body(AuthProblem.INVALID_REQUEST.body());
         }
-        var tokens = authentication.login(new Credentials(body.email(), body.password()), ClientType.WEB);
+        var result = authentication.login(new Credentials(body.email(), body.password()), ClientType.WEB);
         csrfTokens.saveToken(null, request, response);
-        web.issueCookies(response, tokens);
-        return ResponseEntity.noContent().build();
+        web.issueCookies(response, result.tokens());
+        return ResponseEntity.ok(IdentityResponse.from(result.identity()));
     }
 
     @PostMapping(WEB_AUTH_PATH + "/refresh")
@@ -83,8 +82,8 @@ class WebAuthController {
     }
 
     @GetMapping("/api/auth/me")
-    IdentityResponse me(@AuthenticationPrincipal Jwt jwt) {
-        return IdentityResponse.from(authentication.currentIdentity(web.identity(jwt).userId()));
+    IdentityResponse me(@AuthenticationPrincipal AuthenticatedUser principal) {
+        return IdentityResponse.from(authentication.currentIdentity(principal.identity().userId()));
     }
 
     record LoginRequest(@NotBlank @Email @Size(max = 254) String email,
@@ -102,18 +101,15 @@ class WebAuthController {
         }
     }
 
-    record IdentityResponse(UUID id, String email, Role role, ProfileResponse profile) {
+    record IdentityResponse(UUID id, String email, Role role, String fullName) {
         static IdentityResponse from(CurrentIdentity identity) {
-            var profile = identity.profile().map(value -> new ProfileResponse(value.fullName(), value.birthDate()));
-            return new IdentityResponse(identity.id(), identity.email(), identity.role(), profile.orElse(null));
+            return new IdentityResponse(identity.id(), identity.email(), identity.role(),
+                    identity.profile().map(Profile::fullName).orElse(null));
         }
 
         @Override
         public String toString() {
             return "IdentityResponse[redacted]";
         }
-    }
-
-    record ProfileResponse(String fullName, LocalDate birthDate) {
     }
 }

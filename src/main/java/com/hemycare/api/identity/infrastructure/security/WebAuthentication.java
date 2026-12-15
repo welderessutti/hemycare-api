@@ -2,6 +2,7 @@ package com.hemycare.api.identity.infrastructure.security;
 
 import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.AccessIdentity;
 import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.IssuedTokens;
+import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,7 +11,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
@@ -71,8 +71,7 @@ public final class WebAuthentication {
         return cookieValues(request, ACCESS_COOKIE).size() > 1;
     }
 
-    public AccessIdentity identity(Jwt jwt) {
-        return AccessJwtConfiguration.identity(jwt);
+    public record AuthenticatedUser(AccessIdentity identity, Role role) {
     }
 
     public void issueCookies(HttpServletResponse response, IssuedTokens tokens) {

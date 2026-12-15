@@ -13,13 +13,20 @@ import java.util.Base64;
 @TestConfiguration(proxyBeanMethods = false)
 class TestcontainersConfiguration {
     @Bean
-    DynamicPropertyRegistrar testSigningSecret() {
-        byte[] key = new byte[64];
-        new SecureRandom().nextBytes(key);
-        String secret = Base64.getEncoder().encodeToString(key);
-        return registry -> registry.add("hemycare.auth.signing-secret", () -> secret);
+    DynamicPropertyRegistrar testAuthenticationSecrets() {
+        String signingSecret = randomSecret(64);
+        String pepper = randomSecret(32);
+        return registry -> {
+            registry.add("hemycare.auth.signing-secret", () -> signingSecret);
+            registry.add("hemycare.auth.password-pepper", () -> pepper);
+        };
     }
 
+    private static String randomSecret(int length) {
+        byte[] key = new byte[length];
+        new SecureRandom().nextBytes(key);
+        return Base64.getEncoder().encodeToString(key);
+    }
 
     @Bean
     @ServiceConnection

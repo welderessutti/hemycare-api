@@ -14,5 +14,7 @@ public interface UserAccounts {
 
     Optional<Role> findEnabledRole(UUID userId);
 
+    Optional<Role> findActiveSessionRole(UUID userId, UUID sessionId);
+
     Optional<Profile> findProfile(UUID userId);
 }

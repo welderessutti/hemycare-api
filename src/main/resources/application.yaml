@@ -10,6 +10,8 @@ spring:
 hemycare:
   auth:
     signing-secret: ${HEMYCARE_JWT_SECRET}
+    # Canonical padded Base64 of 32 independent random bytes, used as text by Password4j.
+    password-pepper: ${HEMYCARE_PASSWORD_PEPPER}
     issuer: https://api.hemycare.com
     audience: hemycare-api
     access-lifetime: 15m

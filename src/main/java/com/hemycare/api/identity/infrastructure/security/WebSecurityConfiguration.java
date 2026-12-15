@@ -56,8 +56,11 @@ class WebSecurityConfiguration {
         var provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(jwt -> {
             try {
-                var role = authentication.authenticatedRole(AccessJwtConfiguration.identity(jwt).userId());
-                return new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_" + role.name())));
+                var identity = AccessJwtConfiguration.identity(jwt);
+                var role = authentication.authenticatedRole(identity);
+                var principal = new WebAuthentication.AuthenticatedUser(identity, role);
+                var authority = new SimpleGrantedAuthority("ROLE_" + role.name());
+                return new JwtAuthenticationToken(jwt, principal, List.of(authority));
             } catch (AuthenticationRejectedException ex) {
                 throw new InvalidBearerTokenException("Invalid authentication");
             }

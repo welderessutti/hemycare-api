@@ -25,7 +25,7 @@ final class TransactionalAuthentication implements AuthenticationUseCases {
     }
 
     @Override
-    public IssuedTokens login(Credentials credentials, ClientType client) {
+    public LoginResult login(Credentials credentials, ClientType client) {
         return Objects.requireNonNull(write.execute(status -> delegate.login(credentials, client)));
     }
 
@@ -41,8 +41,8 @@ final class TransactionalAuthentication implements AuthenticationUseCases {
     }
 
     @Override
-    public Role authenticatedRole(UUID userId) {
-        return Objects.requireNonNull(read.execute(status -> delegate.authenticatedRole(userId)));
+    public Role authenticatedRole(AccessIdentity identity) {
+        return Objects.requireNonNull(read.execute(status -> delegate.authenticatedRole(identity)));
     }
 
     @Override

@@ -45,6 +45,11 @@ class JpaIdentityStore implements UserAccounts, AuthenticationSessions {
     }
 
     @Override
+    public Optional<Role> findActiveSessionRole(UUID userId, UUID sessionId) {
+        return users.findActiveSessionRole(userId, sessionId);
+    }
+
+    @Override
     public Optional<Profile> findProfile(UUID userId) {
         return Optional.ofNullable(entityManager.find(ProfileEntity.class, userId)).map(ProfileEntity::toDomain);
     }

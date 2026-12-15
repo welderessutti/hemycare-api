@@ -8,13 +8,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface AuthenticationUseCases {
-    IssuedTokens login(Credentials credentials, ClientType client);
+    LoginResult login(Credentials credentials, ClientType client);
 
     Optional<IssuedTokens> refresh(String token, ClientType client);
 
     void logout(Optional<AccessIdentity> access, String refreshToken, ClientType client);
 
-    Role authenticatedRole(UUID userId);
+    Role authenticatedRole(AccessIdentity identity);
 
     CurrentIdentity currentIdentity(UUID userId);
 
@@ -26,6 +26,9 @@ public interface AuthenticationUseCases {
     }
 
     record AccessIdentity(UUID userId, UUID sessionId) {
+    }
+
+    record LoginResult(CurrentIdentity identity, IssuedTokens tokens) {
     }
 
     record IssuedTokens(String accessToken, String refreshToken) {

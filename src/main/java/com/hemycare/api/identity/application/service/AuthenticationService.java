@@ -39,7 +39,7 @@ public final class AuthenticationService implements AuthenticationUseCases {
     }
 
     @Override
-    public IssuedTokens login(Credentials credentials, ClientType client) {
+    public LoginResult login(Credentials credentials, ClientType client) {
         String email = credentials.email().strip().toLowerCase(Locale.ROOT);
         var user = accounts.findByEmail(email);
         if (!passwords.matches(credentials.password(), user.map(User::passwordHash))) {
@@ -49,7 +49,8 @@ public final class AuthenticationService implements AuthenticationUseCases {
         User authenticatedUser = user.filter(User::enabled).orElseThrow(AuthenticationRejectedException::new);
         Instant now = now();
         AuthSession session = sessions.insert(AuthSession.start(authenticatedUser.id(), client, now));
-        return issueTokens(session, authenticatedUser.role(), now);
+        var tokens = issueTokens(session, authenticatedUser.role(), now);
+        return new LoginResult(identityOf(authenticatedUser), tokens);
     }
 
     @Override
@@ -108,14 +109,19 @@ public final class AuthenticationService implements AuthenticationUseCases {
     }
 
     @Override
-    public Role authenticatedRole(UUID userId) {
-        return accounts.findEnabledRole(userId).orElseThrow(AuthenticationRejectedException::new);
+    public Role authenticatedRole(AccessIdentity identity) {
+        return accounts.findActiveSessionRole(identity.userId(), identity.sessionId())
+                .orElseThrow(AuthenticationRejectedException::new);
     }
 
     @Override
     public CurrentIdentity currentIdentity(UUID userId) {
         User user = accounts.findById(userId).filter(User::enabled)
                 .orElseThrow(AuthenticationRejectedException::new);
+        return identityOf(user);
+    }
+
+    private CurrentIdentity identityOf(User user) {
         return new CurrentIdentity(user.id(), user.email(), user.role(), accounts.findProfile(user.id()));
     }
 

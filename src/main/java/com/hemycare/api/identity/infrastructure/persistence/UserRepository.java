@@ -13,4 +13,12 @@ interface UserRepository extends JpaRepository<UserEntity, UUID> {
 
     @Query("select u.role from UserEntity u where u.id = :userId and u.enabled = true")
     Optional<Role> findEnabledRole(UUID userId);
+
+    @Query("""
+            select u.role from UserEntity u
+            join AuthSessionEntity s on s.userId = u.id
+            where u.id = :userId and u.enabled = true
+              and s.id = :sessionId and s.revokedAt is null
+            """)
+    Optional<Role> findActiveSessionRole(UUID userId, UUID sessionId);
 }
