@@ -1,0 +1,6 @@
+package com.hemycare.api.identity.domain;
+
+public enum RevocationReason {
+    LOGOUT,
+    REFRESH_TOKEN_REUSE
+}

@@ -4,6 +4,7 @@ import com.hemycare.api.identity.domain.Profile;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.domain.User;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,7 +15,7 @@ public interface UserAccounts {
 
     Optional<Role> findEnabledRole(UUID userId);
 
-    Optional<Role> findActiveSessionRole(UUID userId, UUID sessionId);
+    Optional<Role> findActiveSessionRole(UUID userId, UUID sessionId, Instant now);
 
     Optional<Profile> findProfile(UUID userId);
 }

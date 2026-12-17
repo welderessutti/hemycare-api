@@ -11,7 +11,8 @@ Use JDK 25, the included Gradle 9.9.1 Wrapper, Docker with Compose v2 and access
 | Environment variable | Requirement |
 | --- | --- |
 | `DB_PASSWORD` | Password for the local PostgreSQL user, shared by Compose and the Spring `local` profile |
-| `HEMYCARE_JWT_SECRET` | Standard Base64 encoding of at least 32 cryptographically random bytes |
+| `HEMYCARE_ACCESS_JWT_SECRET` | Standard Base64 encoding of at least 32 cryptographically random bytes |
+| `HEMYCARE_REFRESH_JWT_SECRET` | Standard Base64 encoding of exactly 32 independent cryptographically random bytes |
 | `HEMYCARE_PASSWORD_PEPPER` | Canonical padded standard Base64 encoding of exactly 32 independently generated random bytes |
 
 For a new disposable environment, generate each value independently with shell tracing disabled. These commands keep the values out of terminal output and command history.
@@ -19,14 +20,15 @@ For a new disposable environment, generate each value independently with shell t
 ```bash
 set +x
 DB_PASSWORD="$(openssl rand -base64 32)"
-HEMYCARE_JWT_SECRET="$(openssl rand -base64 32)"
+HEMYCARE_ACCESS_JWT_SECRET="$(openssl rand -base64 32)"
+HEMYCARE_REFRESH_JWT_SECRET="$(openssl rand -base64 32)"
 HEMYCARE_PASSWORD_PEPPER="$(openssl rand -base64 32)"
-export DB_PASSWORD HEMYCARE_JWT_SECRET HEMYCARE_PASSWORD_PEPPER
+export DB_PASSWORD HEMYCARE_ACCESS_JWT_SECRET HEMYCARE_REFRESH_JWT_SECRET HEMYCARE_PASSWORD_PEPPER
 ```
 
-Retain the values in a private secret manager and inject them into subsequent sessions. Never commit them or print them in logs. **Keep the same pepper for existing password hashes.** Changing it prevents verification. Replacing the signing key invalidates existing access tokens. Changing `DB_PASSWORD` in the environment does not change the password in an initialized database.
+Retain the values in a private secret manager and inject them into subsequent sessions. Never commit them or print them in logs. **Keep the same pepper for existing password hashes.** Changing it prevents verification. Replacing either signing key invalidates tokens of that type. Changing `DB_PASSWORD` in the environment does not change the password in an initialized database.
 
-Startup rejects malformed secrets, incorrect lengths, a noncanonical pepper and identical decoded signing and pepper bytes. Password4j receives the canonical Base64 pepper text unchanged. The signing key uses decoded bytes.
+Startup rejects malformed secrets, incorrect lengths, a noncanonical pepper and reuse of decoded secret bytes. Password4j receives the canonical Base64 pepper text unchanged. Both signing keys use decoded bytes.
 
 ### Start PostgreSQL and the API
 
@@ -46,7 +48,7 @@ Outside the local profile, supply the datasource through Spring configuration, f
 
 Flyway applies [V1](src/main/resources/db/migration/V1__initial_schema.sql) on startup. Hibernate schema generation stays disabled. PostgreSQL generates UUID v7 identifiers for independent business entities. Profiles share the user key, and schema membership uses a composite key. Spring Modulith supplies its own publication IDs. V1 includes the JPA registry table for the default update mode. There are no business event publishers or listeners.
 
-Before the first production deployment, approved schema changes may revise V1. An existing database with an older V1 checksum needs deliberate handling. After the first production deployment, leave applied migrations unchanged and add a new versioned migration for each change.
+Before the first production deployment, approved schema changes may revise V1. The revised V1 replaces token history with versioned sessions. Use a fresh database or migrate existing data separately before startup. Updating the checksum alone leaves the old schema in place. After the first production deployment, leave applied migrations unchanged and add a new versioned migration for each change.
 
 ### Recreate a disposable local database
 
@@ -86,16 +88,18 @@ Authentication and identity responses use `Cache-Control: no-store`. Web access 
 ### Passwords and sessions
 
 - Password4j uses Argon2id v1.3 with 19,456 KiB of memory, two iterations, parallelism one, a fresh 16-byte salt and a 32-byte hash. Only the encoded hash with its parameters and salt is stored. Unknown accounts use a precomputed dummy hash under the same policy.
-- Each login starts an independent session. Spring Security validates the HS256 signature, expiry, issuer, audience and required claims. A single query checks the enabled user, session ownership and non-revocation using `sub` and `sid`. The database role determines the principal and authorities. Ambiguous token sources are rejected.
-- Opaque refresh tokens contain 256 random bits. Only SHA-256 hashes are persisted. Rotation locks the session and atomically consumes and replaces the token, renewing its 30-day lifetime without an absolute session limit.
-- Reuse of a consumed token or presentation of a known expired token commits session revocation even when refresh returns 401. Unknown tokens leave other sessions intact. Logout is idempotent and prefers a valid access cookie, falling back to the refresh cookie when possible.
+- Each login starts an independent session. Spring Security validates the HS256 signature, expiry, issuer, audience and required claims. A single query checks the enabled user, session ownership, expiration and non-revocation using `sub` and `sid`. The database role determines the principal and authorities. Ambiguous token sources are rejected.
+- Refresh JWTs use HS256 with their own key, type (`refresh+jwt`) and audience (`hemycare-refresh`). Only session state is persisted. Web login records best-effort device, OS and browser labels. They never determine permissions.
+- Under `hemycare.auth`, `refresh-lifetime` defaults to 30 days and `absolute-session-lifetime` to 180 days from login. Rotation increments the locked session version and caps JWT and cookie expiry at the earlier deadline.
+- The immediately preceding version can recover the current version through `refresh-reuse-tolerance` (10 seconds inclusive). Recovery preserves both deadlines. Later reuse or older valid versions revoke only that session before returning 401. Invalid or expired tokens cannot revoke sessions.
+- Logout prefers a valid access cookie and otherwise accepts an unexpired, verified current or earlier refresh version for the Web session.
 - Revocation blocks subsequent access-token authentication and refresh for that session immediately. Other sessions remain independent. Refresh and logout work without a valid access token.
 
 ### Browser integration
 
 Production allows credentialed requests from `https://www.hemycare.com` to `https://api.hemycare.com`. Local development allows `http://localhost:4200`. CORS permits `GET`, `HEAD`, `POST` and `OPTIONS` with `Content-Type` and `X-XSRF-TOKEN`.
 
-Cookies are host-only, HttpOnly, SameSite=Lax and Secure in production. The local profile permits HTTP. The access cookie `hemycare_access` uses path `/api` for 15 minutes. The refresh cookie `hemycare_refresh` uses `/api/web/auth` for 30 days. The CSRF cookie uses path `/` and is named `__Host-hemycare_csrf` in production and `hemycare_csrf` locally.
+Cookies are host-only, HttpOnly, SameSite=Lax and Secure in production. The local profile permits HTTP. The access cookie `hemycare_access` uses path `/api` for 15 minutes. The refresh cookie `hemycare_refresh` uses `/api/web/auth` for the remaining refresh lifetime (up to 30 days). The CSRF cookie uses path `/` and is named `__Host-hemycare_csrf` in production and `hemycare_csrf` locally.
 
 The following workflow is planned for the Angular client. This repository implements the backend only.
 

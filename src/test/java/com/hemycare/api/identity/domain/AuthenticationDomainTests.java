@@ -2,18 +2,20 @@ package com.hemycare.api.identity.domain;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 class AuthenticationDomainTests {
     private static final Instant START = Instant.parse("2030-01-01T00:00:00Z");
-    private static final RefreshTokenHash HASH = RefreshTokenHash.fromBytes(new byte[32]);
+    private static final SessionClient WEB = new SessionClient(ClientType.WEB, DeviceType.UNKNOWN, null, null);
+    private static final SessionPolicy POLICY = new SessionPolicy(Duration.ofSeconds(60), Duration.ofSeconds(90),
+            Duration.ofSeconds(10));
     private static final Instant EXPIRY = START.plusSeconds(60);
 
     @Test
@@ -34,76 +36,63 @@ class AuthenticationDomainTests {
     }
 
     @Test
-    void newSessionsAndTokensHaveNoPersistentIdentityAndRemainDistinct() {
-        UUID userId = UUID.randomUUID();
-        UUID sessionId = UUID.randomUUID();
-        var session = AuthSession.start(userId, ClientType.WEB, START);
-        var token = RefreshToken.issue(sessionId, HASH, START, EXPIRY);
-
+    void requiresConsistentPersistedState() {
+        UUID id = UUID.randomUUID();
+        var session = AuthSession.start(id, WEB, START, POLICY);
         assertThat(session.id()).isNull();
-        assertThat(token.id()).isNull();
-        assertThat(session).isNotEqualTo(AuthSession.start(userId, ClientType.WEB, START));
-        assertThat(token).isNotEqualTo(RefreshToken.issue(sessionId, HASH, START, EXPIRY));
+        assertThat(session).isNotEqualTo(AuthSession.start(id, WEB, START, POLICY));
+        assertThat(session.refreshVersion()).isZero();
+        assertThat(session.lastRefreshedAt()).isNull();
+        assertThat(session.expiresAt()).isEqualTo(EXPIRY);
         assertThatNullPointerException().isThrownBy(() ->
-                AuthSession.restore(null, userId, ClientType.WEB, START, START, null));
-        assertThatNullPointerException().isThrownBy(() ->
-                RefreshToken.restore(null, sessionId, HASH, START, EXPIRY, null));
+                AuthSession.restore(null, id, WEB, START, 0, null, EXPIRY, null, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                AuthSession.restore(id, id, WEB, START, 1, START.minusSeconds(1), EXPIRY, null, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                AuthSession.restore(id, id, WEB, START, 0, null, EXPIRY, START, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                AuthSession.restore(id, id, WEB, START, -1, START, EXPIRY, null, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                AuthSession.restore(id, id, WEB, START, 0, null, START, null, null));
     }
 
     @Test
-    void reconstructionRejectsInvalidTimestamps() {
-        UUID userId = UUID.randomUUID();
-        UUID sessionId = UUID.randomUUID();
-        UUID tokenId = UUID.randomUUID();
-        Instant before = START.minusNanos(1);
-
-        assertThatIllegalArgumentException().isThrownBy(() ->
-                AuthSession.restore(sessionId, userId, ClientType.WEB, START, before, null));
-        assertThatIllegalArgumentException().isThrownBy(() ->
-                AuthSession.restore(sessionId, userId, ClientType.WEB, START, START, before));
-        assertThatIllegalArgumentException().isThrownBy(() ->
-                RefreshToken.restore(tokenId, sessionId, HASH, START, EXPIRY, before));
-        assertThatIllegalArgumentException().isThrownBy(() ->
-                RefreshToken.restore(tokenId, sessionId, HASH, START, EXPIRY, EXPIRY));
-        assertThatIllegalArgumentException().isThrownBy(() -> RefreshToken.issue(sessionId, HASH, START, START));
+    void rejectsInvalidVersionsAndClientWithoutMutationAndCapsExpiration() {
+        var session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
+        for (long version : new long[]{-1, 1}) {
+            assertThat(session.refresh(version, ClientType.WEB, START, POLICY)).isEqualTo(AuthSession.RefreshResult.REJECTED);
+        }
+        assertThat(session.refresh(0, ClientType.NATIVE_APP, START, POLICY)).isEqualTo(AuthSession.RefreshResult.REJECTED);
+        assertThat(session.refresh(0, ClientType.WEB, START.plusSeconds(40), POLICY)).isEqualTo(AuthSession.RefreshResult.ROTATED);
+        assertThat(session.expiresAt()).isEqualTo(START.plusSeconds(90));
+        assertThat(session.refresh(1, ClientType.WEB, session.expiresAt(), POLICY)).isEqualTo(AuthSession.RefreshResult.REJECTED);
+        assertThat(session.revokedAt()).isNull();
     }
 
     @Test
-    void revocationIsIdempotentAndPreventsRenewal() {
-        UUID id = UUID.randomUUID();
-        var session = AuthSession.restore(id, UUID.randomUUID(), ClientType.WEB, START, START, null);
-        assertThat(session.isActiveFor(ClientType.WEB)).isTrue();
-        assertThat(session.isActiveFor(ClientType.MOBILE)).isFalse();
-
-        session.renew(START.plusSeconds(10));
-        session.renew(START);
-        assertThat(session.updatedAt()).isEqualTo(START.plusSeconds(10));
-        session.revoke(START.plusSeconds(5));
-        session.revoke(START.plusSeconds(20));
-
-        assertThat(session.isActiveFor(ClientType.WEB)).isFalse();
-        assertThatIllegalStateException().isThrownBy(() -> session.renew(START.plusSeconds(20)));
-        assertThat(session.revokedAt()).isEqualTo(START.plusSeconds(10));
-        assertThat(session.updatedAt()).isEqualTo(session.revokedAt());
-        assertThat(session.id()).isEqualTo(id);
+    void twoVersionsBehindRevokesEvenAtTheInstantOfRotation() {
+        var session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
+        session.refresh(0, ClientType.WEB, START, POLICY);
+        session.refresh(1, ClientType.WEB, START, POLICY);
+        assertThat(session.refresh(0, ClientType.WEB, START, POLICY)).isEqualTo(AuthSession.RefreshResult.REVOKED);
+        assertThat(session.refreshVersion()).isEqualTo(2);
+        assertThat(session.revocationReason()).isEqualTo(RevocationReason.REFRESH_TOKEN_REUSE);
     }
 
     @Test
-    void refreshTokenCannotBeUsedAtExpiryOrAfterConsumption() {
-        UUID id = UUID.randomUUID();
-        var token = RefreshToken.restore(id, UUID.randomUUID(), HASH, START, EXPIRY, null);
-        Instant lastValidInstant = EXPIRY.minusNanos(1);
-
-        assertThat(token.isExpiredOrUsed(lastValidInstant)).isFalse();
-        assertThat(token.isExpiredOrUsed(EXPIRY)).isTrue();
-        assertThatIllegalStateException().isThrownBy(() -> token.consume(EXPIRY));
-        assertThatIllegalStateException().isThrownBy(() -> token.consume(START.minusSeconds(1)));
-        assertThat(token.usedAt()).isNull();
-
-        token.consume(lastValidInstant);
-        assertThat(token.isExpiredOrUsed(START)).isTrue();
-        assertThatIllegalStateException().isThrownBy(() -> token.consume(START));
-        assertThat(token.usedAt()).isEqualTo(lastValidInstant);
-        assertThat(token.id()).isEqualTo(id);
+    void recoveryDoesNotExtendTheWindowAndRevocationIsFinal() {
+        var session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
+        session.refresh(0, ClientType.WEB, START, POLICY);
+        Instant boundary = START.plusSeconds(10);
+        assertThat(session.refresh(0, ClientType.WEB, boundary, POLICY)).isEqualTo(AuthSession.RefreshResult.RECOVERED);
+        assertThat(session.lastRefreshedAt()).isEqualTo(START);
+        assertThat(session.refreshVersion()).isOne();
+        assertThat(session.expiresAt()).isEqualTo(EXPIRY);
+        Instant late = boundary.plusNanos(1);
+        assertThat(session.refresh(0, ClientType.WEB, late, POLICY)).isEqualTo(AuthSession.RefreshResult.REVOKED);
+        session.revoke(late.plusSeconds(1), RevocationReason.LOGOUT);
+        assertThat(session.revokedAt()).isEqualTo(late);
+        assertThat(session.revocationReason()).isEqualTo(RevocationReason.REFRESH_TOKEN_REUSE);
+        assertThat(session.refresh(1, ClientType.WEB, late, POLICY)).isEqualTo(AuthSession.RefreshResult.REJECTED);
     }
 }

@@ -112,7 +112,7 @@ PostgreSQL generates independent business entity primary keys using native `UUID
 `java.util.UUID`.
 
 - Independent keys: `app_user`, `exam_type`, `exam_schema`, `exam_definition`, `exam_record`, `exam_result`,
-  `auth_session`, `refresh_token`.
+  `auth_session`.
 - Shared key: `profile.user_id` references `app_user.id`. Composite key: `exam_schema_definition` uses
   `(schema_id, definition_id)`.
 - Do not generate database-managed IDs in Java or Hibernate or supply explicit IDs for new independent entities without
@@ -151,7 +151,7 @@ or activation attributes. Do not introduce competing locking mechanisms without 
 
 Do not use `ON DELETE CASCADE` for initial account deletion. Application coordinates authorized deletion of user-owned
 data,
-including refresh tokens and sessions, in referential order within an appropriate transaction, preserving shared catalog
+including authentication sessions, in referential order within an appropriate transaction, preserving shared catalog
 data. Do not change foreign-key deletion behavior without approval.
 
 ## REST API, Validation, and Errors
@@ -183,11 +183,9 @@ data. Do not change foreign-key deletion behavior without approval.
 - Sign access JWTs with HS256 using an independent random 256-bit signing secret. Restrict the algorithm and validate
   signature, expiration, issuer, and audience. Include user and session identifiers and necessary authorization claims,
   not sensitive personal data.
-- Access tokens expire after 15 minutes. Generate opaque refresh tokens with `SecureRandom` (256 bits); store only
-  SHA-256
-  hashes. Refresh tokens expire after 30 days, renewed on rotation, with no absolute session limit. Retain consumed
-  token
-  hashes for reuse detection while the session can be renewed. Do not persist access tokens.
+- Access tokens expire after 15 minutes. Sign refresh JWTs with an independent random 256-bit HS256 key from
+  `HEMYCARE_REFRESH_JWT_SECRET`. Require `typ=refresh+jwt`, the configured issuer, dedicated audience, session ID,
+  nonnegative version, issuance time and expiration. Never persist tokens, token hashes or token history.
 - Configure token lifetimes through application properties and load secrets from environment variables or external
   secret
   configuration. Enforce role-based authorization and ownership on the backend; never trust frontend guards or request
@@ -195,22 +193,17 @@ data. Do not change foreign-key deletion behavior without approval.
 
 ### Session Management
 
-- Each login creates an independent session with at most one unconsumed refresh token. Consume and replace it
-  atomically.
-  Use `PESSIMISTIC_WRITE` on the session and recheck token/session state under the lock; serialize revocation with
-  rotation.
-- Known expired or consumed refresh tokens presented for renewal revoke the entire session. Reject unknown tokens
-  without
-  revoking unrelated sessions. Persist revocation even when returning an authentication error; translate rejection to
-  HTTP
-  outside the transaction boundary.
-- During JWT authentication, verify the enabled user, session existence, ownership and non-revocation, and retrieve the
-  current role in one database query. Reject tokens for revoked sessions on subsequent authentication, regardless of
-  remaining token lifetime. No JWT blocklist or additional session infrastructure without approval.
-- Logout is idempotent, revokes only the current session, and clears Web authentication cookies. A valid access token
-  identifies the session preferentially; otherwise use the refresh token when possible, including a known consumed
-  token.
-  Preserve rejection of ambiguous credentials and the original revocation timestamp.
+- Each login creates a session at version zero. The flow determines `WEB` or `NATIVE_APP`. Device metadata is
+  informational only. Never persist raw User-Agent strings.
+- Verify refresh JWTs before lookup. Under `PESSIMISTIC_WRITE`, check expiry, client, enabled user and session state.
+  Rotate the current version once. Cap rolling expiration (30 days) at 180 days from login, including the cookie.
+- Recover only the immediately preceding version through 10 seconds after rotation, without changing session state.
+  Older or late authentic versions revoke that session with `REFRESH_TOKEN_REUSE`. Commit before returning 401.
+  Invalid, expired, unknown or future credentials never cause revocation.
+- Check enabled user, session ownership, expiration, non-revocation and current role in a single access lookup.
+  No JWT blocklist or additional session infrastructure without approval.
+- Serialize logout with rotation. Prefer valid access credentials, otherwise accept a valid current or earlier
+  refresh version for the same client. Preserve idempotence, cookie clearing, ambiguity checks and original revocation.
 
 ### Authentication Contracts
 

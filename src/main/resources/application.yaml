@@ -9,13 +9,17 @@ spring:
 
 hemycare:
   auth:
-    signing-secret: ${HEMYCARE_JWT_SECRET}
+    access-signing-secret: ${HEMYCARE_ACCESS_JWT_SECRET}
     # Canonical padded Base64 of 32 independent random bytes, used as text by Password4j.
     password-pepper: ${HEMYCARE_PASSWORD_PEPPER}
+    refresh-signing-secret: ${HEMYCARE_REFRESH_JWT_SECRET}
+    refresh-audience: hemycare-refresh
     issuer: https://api.hemycare.com
-    audience: hemycare-api
+    access-audience: hemycare-api
     access-lifetime: 15m
     refresh-lifetime: 30d
+    absolute-session-lifetime: 180d
+    refresh-reuse-tolerance: 10s
     secure-cookies: true
     allowed-origins:
       - https://www.hemycare.com

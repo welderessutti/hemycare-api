@@ -14,10 +14,12 @@ import java.util.Base64;
 class TestcontainersConfiguration {
     @Bean
     DynamicPropertyRegistrar testAuthenticationSecrets() {
-        String signingSecret = randomSecret(64);
+        String accessSigningSecret = randomSecret(64);
+        String refreshSigningSecret = randomSecret(32);
         String pepper = randomSecret(32);
         return registry -> {
-            registry.add("hemycare.auth.signing-secret", () -> signingSecret);
+            registry.add("hemycare.auth.access-signing-secret", () -> accessSigningSecret);
+            registry.add("hemycare.auth.refresh-signing-secret", () -> refreshSigningSecret);
             registry.add("hemycare.auth.password-pepper", () -> pepper);
         };
     }

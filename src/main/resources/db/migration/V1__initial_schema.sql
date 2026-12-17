@@ -39,47 +39,40 @@ CREATE TABLE profile
 );
 
 -- ============================================================
--- 2. AUTHENTICATION SESSIONS AND REFRESH TOKENS
+-- 2. AUTHENTICATION SESSIONS
 -- ============================================================
 
 CREATE TABLE auth_session
 (
-    id          UUID PRIMARY KEY     DEFAULT uuidv7(),
-    user_id     UUID        NOT NULL,
-    client_type VARCHAR(20) NOT NULL,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    revoked_at  TIMESTAMPTZ,
+    id                UUID PRIMARY KEY     DEFAULT uuidv7(),
+    user_id           UUID        NOT NULL,
+    refresh_version   BIGINT      NOT NULL DEFAULT 0,
+    client_type       VARCHAR(20) NOT NULL,
+    device_type       VARCHAR(20) NOT NULL,
+    operating_system  VARCHAR(50),
+    browser           VARCHAR(50),
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_refreshed_at TIMESTAMPTZ,
+    expires_at        TIMESTAMPTZ NOT NULL,
+    revoked_at        TIMESTAMPTZ,
+    revocation_reason VARCHAR(50),
 
     CONSTRAINT fk_auth_session_user FOREIGN KEY (user_id)
         REFERENCES app_user (id),
     CONSTRAINT ck_auth_session_client_type
-        CHECK (client_type IN ('WEB', 'MOBILE')),
-    CONSTRAINT ck_auth_session_updated_at
-        CHECK (updated_at >= created_at),
-    CONSTRAINT ck_auth_session_revoked_at
-        CHECK (revoked_at IS NULL OR revoked_at >= created_at)
-);
-
-CREATE TABLE refresh_token
-(
-    id         UUID PRIMARY KEY     DEFAULT uuidv7(),
-    session_id UUID        NOT NULL,
-    token_hash BYTEA       NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at TIMESTAMPTZ NOT NULL,
-    used_at    TIMESTAMPTZ,
-
-    CONSTRAINT fk_refresh_token_session FOREIGN KEY (session_id)
-        REFERENCES auth_session (id),
-    CONSTRAINT uq_refresh_token_hash UNIQUE (token_hash),
-    CONSTRAINT ck_refresh_token_hash_length
-        CHECK (OCTET_LENGTH(token_hash) = 32),
-    CONSTRAINT ck_refresh_token_expires_at
-        CHECK (expires_at > created_at),
-    CONSTRAINT ck_refresh_token_used_at
-        CHECK (used_at IS NULL OR
-               (used_at >= created_at AND used_at < expires_at))
+        CHECK (client_type IN ('WEB', 'NATIVE_APP')),
+    CONSTRAINT ck_auth_session_device_type
+        CHECK (device_type IN ('DESKTOP', 'MOBILE', 'TABLET', 'UNKNOWN')),
+    CONSTRAINT ck_auth_session_refresh
+        CHECK (refresh_version >= 0 AND (refresh_version = 0) = (last_refreshed_at IS NULL)
+               AND (last_refreshed_at IS NULL OR last_refreshed_at >= created_at)),
+    CONSTRAINT ck_auth_session_expiration
+        CHECK (expires_at > COALESCE(last_refreshed_at, created_at)),
+    CONSTRAINT ck_auth_session_revocation
+        CHECK ((revoked_at IS NULL AND revocation_reason IS NULL)
+               OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL
+                   AND revoked_at >= COALESCE(last_refreshed_at, created_at)
+                   AND revocation_reason IN ('LOGOUT', 'REFRESH_TOKEN_REUSE')))
 );
 
 -- ============================================================
@@ -269,15 +262,6 @@ CREATE INDEX idx_exam_schema_definition_definition_id
 -- Authentication sessions belonging to a user.
 CREATE INDEX idx_auth_session_user
     ON auth_session (user_id);
-
--- Refresh token history belonging to an authentication session.
-CREATE INDEX idx_refresh_token_session
-    ON refresh_token (session_id);
-
--- Enforce at most one unconsumed refresh token per session.
-CREATE UNIQUE INDEX uq_refresh_token_unconsumed_session
-    ON refresh_token (session_id)
-    WHERE used_at IS NULL;
 
 -- NOTES:
 -- * PostgreSQL automatically creates indexes for primary keys and UNIQUE constraints.

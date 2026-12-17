@@ -5,33 +5,81 @@ import java.util.Objects;
 import java.util.UUID;
 
 public final class AuthSession {
+    public enum RefreshResult { ROTATED, RECOVERED, REVOKED, REJECTED }
+
     private final UUID id;
     private final UUID userId;
-    private final ClientType clientType;
+    private final SessionClient client;
     private final Instant createdAt;
-    private Instant updatedAt;
+    private long refreshVersion;
+    private Instant lastRefreshedAt;
+    private Instant expiresAt;
     private Instant revokedAt;
+    private RevocationReason revocationReason;
 
-    private AuthSession(UUID id, UUID userId, ClientType clientType, Instant createdAt,
-                        Instant updatedAt, Instant revokedAt) {
+    private AuthSession(UUID id, UUID userId, SessionClient client, Instant createdAt, long refreshVersion,
+                        Instant lastRefreshedAt, Instant expiresAt, Instant revokedAt, RevocationReason revocationReason) {
         this.id = id;
         this.userId = Objects.requireNonNull(userId);
-        this.clientType = Objects.requireNonNull(clientType);
+        this.client = Objects.requireNonNull(client);
         this.createdAt = Objects.requireNonNull(createdAt);
-        this.updatedAt = Objects.requireNonNull(updatedAt);
+        this.refreshVersion = refreshVersion;
+        this.lastRefreshedAt = lastRefreshedAt;
+        this.expiresAt = Objects.requireNonNull(expiresAt);
         this.revokedAt = revokedAt;
-        if (updatedAt.isBefore(createdAt) || (revokedAt != null && revokedAt.isBefore(createdAt))) {
-            throw new IllegalArgumentException("Invalid session timestamps");
+        this.revocationReason = revocationReason;
+        if (refreshVersion < 0 || (refreshVersion == 0) != (lastRefreshedAt == null)
+                || latestIssuance().isBefore(createdAt) || !expiresAt.isAfter(latestIssuance())
+                || (revokedAt == null) != (revocationReason == null)
+                || (revokedAt != null && revokedAt.isBefore(latestIssuance()))) {
+            throw new IllegalArgumentException("Inconsistent session state");
         }
     }
 
-    public static AuthSession start(UUID userId, ClientType clientType, Instant now) {
-        return new AuthSession(null, userId, clientType, now, now, null);
+    public static AuthSession start(UUID userId, SessionClient client, Instant now, SessionPolicy policy) {
+        return new AuthSession(null, userId, client, now, 0, null, policy.expiration(now, now), null, null);
     }
 
-    public static AuthSession restore(UUID id, UUID userId, ClientType clientType, Instant createdAt,
-                                      Instant updatedAt, Instant revokedAt) {
-        return new AuthSession(Objects.requireNonNull(id), userId, clientType, createdAt, updatedAt, revokedAt);
+    public static AuthSession restore(UUID id, UUID userId, SessionClient client, Instant createdAt, long version,
+                                      Instant lastRefreshedAt, Instant expiresAt, Instant revokedAt, RevocationReason reason) {
+        return new AuthSession(Objects.requireNonNull(id), userId, client, createdAt, version, lastRefreshedAt,
+                expiresAt, revokedAt, reason);
+    }
+
+    private Instant latestIssuance() {
+        return lastRefreshedAt == null ? createdAt : lastRefreshedAt;
+    }
+
+    public boolean isActiveFor(ClientType type, Instant now) {
+        return client.clientType() == type && revokedAt == null && !now.isBefore(latestIssuance()) && now.isBefore(expiresAt);
+    }
+
+    public RefreshResult refresh(long version, ClientType type, Instant now, SessionPolicy policy) {
+        if (!isActiveFor(type, now) || version < 0 || version > refreshVersion) {
+            return RefreshResult.REJECTED;
+        }
+        if (version == refreshVersion) {
+            Instant expiration = policy.expiration(createdAt, now);
+            if (!expiration.isAfter(now) || version == Long.MAX_VALUE) {
+                return RefreshResult.REJECTED;
+            }
+            refreshVersion++;
+            lastRefreshedAt = now;
+            expiresAt = expiration;
+            return RefreshResult.ROTATED;
+        }
+        if (version == refreshVersion - 1 && !now.isAfter(lastRefreshedAt.plus(policy.reuseTolerance()))) {
+            return RefreshResult.RECOVERED;
+        }
+        revoke(now, RevocationReason.REFRESH_TOKEN_REUSE);
+        return RefreshResult.REVOKED;
+    }
+
+    public void revoke(Instant now, RevocationReason reason) {
+        if (revokedAt == null) {
+            revocationReason = Objects.requireNonNull(reason);
+            revokedAt = now.isBefore(latestIssuance()) ? latestIssuance() : now;
+        }
     }
 
     public UUID id() {
@@ -42,42 +90,31 @@ public final class AuthSession {
         return userId;
     }
 
-    public ClientType clientType() {
-        return clientType;
+    public SessionClient client() {
+        return client;
     }
 
     public Instant createdAt() {
         return createdAt;
     }
 
-    public Instant updatedAt() {
-        return updatedAt;
+    public long refreshVersion() {
+        return refreshVersion;
+    }
+
+    public Instant lastRefreshedAt() {
+        return lastRefreshedAt;
+    }
+
+    public Instant expiresAt() {
+        return expiresAt;
     }
 
     public Instant revokedAt() {
         return revokedAt;
     }
 
-    public boolean isActiveFor(ClientType requestedClient) {
-        return revokedAt == null && clientType == requestedClient;
-    }
-
-    public void renew(Instant now) {
-        if (revokedAt != null) {
-            throw new IllegalStateException("A revoked session cannot be renewed");
-        }
-        updatedAt = latestUpdate(now);
-    }
-
-    public void revoke(Instant now) {
-        if (revokedAt != null) {
-            return;
-        }
-        updatedAt = latestUpdate(now);
-        revokedAt = updatedAt;
-    }
-
-    private Instant latestUpdate(Instant now) {
-        return now.isBefore(updatedAt) ? updatedAt : now;
+    public RevocationReason revocationReason() {
+        return revocationReason;
     }
 }

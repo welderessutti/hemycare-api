@@ -3,12 +3,14 @@ package com.hemycare.api.identity.application.port.in;
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.Profile;
 import com.hemycare.api.identity.domain.Role;
+import com.hemycare.api.identity.domain.SessionClient;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface AuthenticationUseCases {
-    LoginResult login(Credentials credentials, ClientType client);
+    LoginResult login(Credentials credentials, SessionClient client);
 
     Optional<IssuedTokens> refresh(String token, ClientType client);
 
@@ -31,7 +33,7 @@ public interface AuthenticationUseCases {
     record LoginResult(CurrentIdentity identity, IssuedTokens tokens) {
     }
 
-    record IssuedTokens(String accessToken, String refreshToken) {
+    record IssuedTokens(String accessToken, String refreshToken, Instant refreshExpiresAt) {
         @Override
         public String toString() {
             return "IssuedTokens[redacted]";

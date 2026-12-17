@@ -3,6 +3,7 @@ package com.hemycare.api.identity.infrastructure.config;
 import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.Role;
+import com.hemycare.api.identity.domain.SessionClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -25,7 +26,7 @@ final class TransactionalAuthentication implements AuthenticationUseCases {
     }
 
     @Override
-    public LoginResult login(Credentials credentials, ClientType client) {
+    public LoginResult login(Credentials credentials, SessionClient client) {
         return Objects.requireNonNull(write.execute(status -> delegate.login(credentials, client)));
     }
 

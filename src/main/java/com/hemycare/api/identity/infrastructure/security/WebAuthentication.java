@@ -16,6 +16,7 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
@@ -32,11 +33,13 @@ public final class WebAuthentication {
 
     private final AuthenticationProperties properties;
     private final JwtDecoder decoder;
+    private final Clock clock;
     private final DefaultBearerTokenResolver bearer = new DefaultBearerTokenResolver();
 
-    WebAuthentication(AuthenticationProperties properties, JwtDecoder decoder) {
+    WebAuthentication(AuthenticationProperties properties, JwtDecoder decoder, Clock clock) {
         this.properties = properties;
         this.decoder = decoder;
+        this.clock = clock;
     }
 
     String resolveAccessToken(HttpServletRequest request) {
@@ -76,7 +79,8 @@ public final class WebAuthentication {
 
     public void issueCookies(HttpServletResponse response, IssuedTokens tokens) {
         setCookie(response, ACCESS_COOKIE, tokens.accessToken(), ACCESS_PATH, properties.accessLifetime());
-        setCookie(response, REFRESH_COOKIE, tokens.refreshToken(), WEB_AUTH_PATH, properties.refreshLifetime());
+        long seconds = Math.max(0, Duration.between(clock.instant(), tokens.refreshExpiresAt()).toSeconds());
+        setCookie(response, REFRESH_COOKIE, tokens.refreshToken(), WEB_AUTH_PATH, Duration.ofSeconds(seconds));
     }
 
     public void clearCookies(HttpServletResponse response) {

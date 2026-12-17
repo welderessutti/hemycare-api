@@ -52,7 +52,8 @@ class WebAuthController {
         if (validation.hasErrors()) {
             return ResponseEntity.badRequest().body(AuthProblem.INVALID_REQUEST.body());
         }
-        var result = authentication.login(new Credentials(body.email(), body.password()), ClientType.WEB);
+        var client = WebSessionClient.from(request.getHeader("User-Agent"));
+        var result = authentication.login(new Credentials(body.email(), body.password()), client);
         csrfTokens.saveToken(null, request, response);
         web.issueCookies(response, result.tokens());
         return ResponseEntity.ok(IdentityResponse.from(result.identity()));

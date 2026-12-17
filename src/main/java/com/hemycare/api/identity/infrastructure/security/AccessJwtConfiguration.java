@@ -38,7 +38,7 @@ class AccessJwtConfiguration {
 
     @Bean
     SecretKey accessJwtSigningKey(AuthenticationProperties properties) {
-        return new SecretKeySpec(Base64.getDecoder().decode(properties.signingSecret()), "HmacSHA256");
+        return new SecretKeySpec(Base64.getDecoder().decode(properties.accessSigningSecret()), "HmacSHA256");
     }
 
     @Bean
@@ -54,7 +54,7 @@ class AccessJwtConfiguration {
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 timestamps,
                 new JwtIssuerValidator(properties.issuer()),
-                jwt -> validateClaims(jwt, properties.audience(), clock)
+                jwt -> validateClaims(jwt, properties.accessAudience(), clock)
         ));
         return decoder;
     }
@@ -65,7 +65,7 @@ class AccessJwtConfiguration {
             var issuedAt = now.truncatedTo(ChronoUnit.SECONDS);
             var claims = JwtClaimsSet.builder()
                     .issuer(properties.issuer())
-                    .audience(List.of(properties.audience()))
+                    .audience(List.of(properties.accessAudience()))
                     .subject(session.userId().toString())
                     .claim(SESSION_ID, session.id().toString())
                     .claim(ROLE, role.name())
@@ -81,11 +81,11 @@ class AccessJwtConfiguration {
         return new AccessIdentity(UUID.fromString(jwt.getSubject()), UUID.fromString(jwt.getClaimAsString(SESSION_ID)));
     }
 
-    private static OAuth2TokenValidatorResult validateClaims(Jwt jwt, String audience, Clock clock) {
+    private static OAuth2TokenValidatorResult validateClaims(Jwt jwt, String accessAudience, Clock clock) {
         var invalid = OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));
         if (jwt.getExpiresAt() == null || !clock.instant().isBefore(jwt.getExpiresAt())
                 || jwt.getIssuedAt() == null || !jwt.getExpiresAt().isAfter(jwt.getIssuedAt())
-                || jwt.getAudience() == null || !jwt.getAudience().contains(audience)
+                || jwt.getAudience() == null || !jwt.getAudience().contains(accessAudience)
                 || jwt.getSubject() == null || jwt.getClaimAsString(SESSION_ID) == null
                 || jwt.getClaimAsString(ROLE) == null) {
             return invalid;

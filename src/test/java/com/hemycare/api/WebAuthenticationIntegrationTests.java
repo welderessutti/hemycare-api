@@ -2,8 +2,12 @@ package com.hemycare.api;
 
 import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.Credentials;
+import com.hemycare.api.identity.application.port.out.RefreshTokens;
+import com.hemycare.api.identity.domain.AuthSession;
 import com.hemycare.api.identity.domain.ClientType;
+import com.hemycare.api.identity.domain.DeviceType;
 import com.hemycare.api.identity.domain.Role;
+import com.hemycare.api.identity.domain.SessionClient;
 import com.hemycare.api.identity.infrastructure.security.WebAuthentication.AuthenticatedUser;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.servlet.http.Cookie;
@@ -40,8 +44,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -84,7 +86,7 @@ class WebAuthenticationIntegrationTests {
     private static final String CSRF = "__Host-hemycare_csrf";
     private static final String ORIGIN = "https://www.hemycare.com";
     private static final String ISSUER = "https://api.hemycare.com";
-    private static final String AUDIENCE = "hemycare-api";
+    private static final String ACCESS_AUDIENCE = "hemycare-api";
     private static final String PASSWORD = "fixture-password";
     private static final Instant START = Instant.parse("2030-01-01T00:00:00Z");
 
@@ -127,7 +129,8 @@ class WebAuthenticationIntegrationTests {
         String identity = """
                 {"id":"%s","email":"%s","role":"USER","fullName":"Fixture User"}
                 """.formatted(user.id(), user.email());
-        var response = mvc.perform(loginRequest(user.email().toUpperCase(java.util.Locale.ROOT), PASSWORD, csrf))
+        var response = mvc.perform(loginRequest(user.email().toUpperCase(java.util.Locale.ROOT), PASSWORD, csrf)
+                        .header(HttpHeaders.USER_AGENT, "Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537.36"))
                 .andExpect(status().isOk())
                 .andExpect(content().json(identity, JsonCompareMode.STRICT))
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
@@ -148,7 +151,7 @@ class WebAuthenticationIntegrationTests {
         var jwt = jwtDecoder.decode(cookies.access().getValue());
         assertThat(jwt.getHeaders()).containsEntry("alg", "HS256");
         assertThat(jwt.getSubject()).isEqualTo(user.id().toString());
-        assertThat(jwt.getAudience()).containsExactly(AUDIENCE);
+        assertThat(jwt.getAudience()).containsExactly(ACCESS_AUDIENCE);
         assertThat(jwt.getClaims()).containsEntry("role", "USER").doesNotContainKeys("email", "profile", "fullName");
         assertThat(jwt.getExpiresAt()).isEqualTo(START.plusSeconds(900));
 
@@ -159,12 +162,14 @@ class WebAuthenticationIntegrationTests {
                 .isEqualTo(user.id());
         assertThat(jdbc.queryForObject("select user_id from profile where user_id = ?", UUID.class, user.id()))
                 .isEqualTo(user.id());
-        assertThat(tokenIds(sessionId)).singleElement().satisfies(id -> assertThat(id.version()).isEqualTo(7));
-        byte[] hash = MessageDigest.getInstance("SHA-256")
-                .digest(cookies.refresh().getValue().getBytes(StandardCharsets.US_ASCII));
-        assertThat(jdbc.queryForObject("select token_hash from refresh_token where session_id = ?", byte[].class, sessionId))
-                .isEqualTo(hash);
-        assertThat(Base64.getUrlDecoder().decode(cookies.refresh().getValue())).hasSize(32);
+        assertThat(jdbc.queryForObject("select to_regclass('refresh_token')::text", String.class)).isNull();
+        assertThat(jdbc.queryForMap("select * from auth_session where id = ?", sessionId))
+                .containsEntry("client_type", "WEB").containsEntry("device_type", "DESKTOP")
+                .containsEntry("operating_system", "Windows").containsEntry("browser", "Chrome")
+                .containsEntry("refresh_version", 0L).containsEntry("last_refreshed_at", null)
+                .containsEntry("revoked_at", null).containsEntry("revocation_reason", null)
+                .containsEntry("created_at", Timestamp.from(START)).doesNotContainKey("updated_at");
+        assertThat(activeExpiry(sessionId)).isEqualTo(START.plus(Duration.ofDays(30)));
 
         mvc.perform(get(ME).secure(true).header(HttpHeaders.ORIGIN, ORIGIN).cookie(cookies.access()))
                 .andExpect(status().isOk())
@@ -291,7 +296,7 @@ class WebAuthenticationIntegrationTests {
         jdbc.update("update app_user set enabled = false where id = ?", user.id());
         mvc.perform(get(ME).secure(true).cookie(cookies.access())).andExpect(status().isUnauthorized());
         mvc.perform(refreshRequest(acquireCsrf(), cookies.refresh())).andExpect(status().isUnauthorized());
-        assertThat(tokenIds(sessionId(cookies))).hasSize(1);
+        assertThat(version(sessionId(cookies))).isZero();
     }
 
     @Test
@@ -306,7 +311,7 @@ class WebAuthenticationIntegrationTests {
                 .andExpect(status().isNoContent()).andExpect(content().string("")).andReturn());
         assertThat(rotated.refresh().getValue()).isNotEqualTo(initial.refresh().getValue());
         assertThat(sessionId(rotated)).isEqualTo(session);
-        assertThat(jdbc.queryForObject("select used_at from refresh_token where session_id = ? and used_at is not null",
+        assertThat(jdbc.queryForObject("select last_refreshed_at from auth_session where id = ?",
                 Timestamp.class, session).toInstant()).isEqualTo(clock.instant());
         assertThat(activeExpiry(session)).isEqualTo(clock.instant().plus(Duration.ofDays(30)));
 
@@ -315,7 +320,73 @@ class WebAuthenticationIntegrationTests {
                 .andExpect(status().isNoContent()).andExpect(content().string("")).andReturn());
         assertThat(sessionId(renewed)).isEqualTo(session);
         assertThat(activeExpiry(session)).isEqualTo(clock.instant().plus(Duration.ofDays(30)));
-        assertThat(tokenIds(session)).hasSize(3).allSatisfy(id -> assertThat(id.version()).isEqualTo(7));
+        assertThat(version(session)).isEqualTo(2);
+    }
+
+    @Test
+    void olderVersionsRevokeImmediatelyButRotatedCredentialsCanStillLogOut() throws Exception {
+        var fixture = user("USER", true, false);
+        var csrf = acquireCsrf();
+        var first = login(fixture);
+        var second = login(fixture);
+        for (var cookies : List.of(first, second)) {
+            var rotated = extractCookies(mvc.perform(refreshRequest(csrf, cookies.refresh()))
+                    .andExpect(status().isNoContent()).andReturn());
+            mvc.perform(refreshRequest(csrf, rotated.refresh())).andExpect(status().isNoContent());
+            assertThat(version(sessionId(cookies))).isEqualTo(2);
+        }
+        mvc.perform(refreshRequest(csrf, first.refresh())).andExpect(status().isUnauthorized());
+        assertThat(reason(sessionId(first))).isEqualTo("REFRESH_TOKEN_REUSE");
+        assertThat(revokedAt(sessionId(second))).isNull();
+        mvc.perform(logoutRequest(csrf, second.refresh())).andExpect(status().isNoContent());
+        assertThat(reason(sessionId(second))).isEqualTo("LOGOUT");
+        assertThat(version(sessionId(second))).isEqualTo(2);
+    }
+
+    @Test
+    void rotationAndRecoveryRespectTheAbsoluteLimitEvenWithValidAccess() throws Exception {
+        var cookies = login(user("USER", true, false));
+        UUID id = sessionId(cookies);
+        var csrf = acquireCsrf();
+        Instant limit = START.plus(Duration.ofDays(180));
+        for (int day = 29; day <= 174; day += 29) {
+            clock.set(START.plus(Duration.ofDays(day)));
+            cookies = extractCookies(mvc.perform(refreshRequest(csrf, cookies.refresh()))
+                    .andExpect(status().isNoContent()).andReturn());
+        }
+        assertThat(activeExpiry(id)).isEqualTo(limit);
+        verifyCookie(cookies.refresh(), WEB_AUTH, 6 * 86400);
+        clock.set(limit.minusSeconds(9));
+        var current = extractCookies(mvc.perform(refreshRequest(csrf, cookies.refresh()))
+                .andExpect(status().isNoContent()).andReturn());
+        verifyCookie(current.refresh(), WEB_AUTH, 9);
+        clock.set(limit.minusSeconds(1));
+        var recovery = extractCookies(mvc.perform(refreshRequest(csrf, cookies.refresh()))
+                .andExpect(status().isNoContent()).andReturn());
+        verifyCookie(recovery.refresh(), WEB_AUTH, 1);
+        verifyCookie(recovery.access(), "/api", 900);
+        assertThat(version(id)).isEqualTo(7);
+        assertThat(activeExpiry(id)).isEqualTo(limit);
+        mvc.perform(get(ME).secure(true).cookie(recovery.access())).andExpect(status().isOk());
+        clock.set(limit);
+        mvc.perform(get(ME).secure(true).cookie(recovery.access())).andExpect(status().isUnauthorized());
+        mvc.perform(refreshRequest(csrf, recovery.refresh())).andExpect(status().isUnauthorized());
+        assertThat(revokedAt(id)).isNull();
+    }
+
+    @Test
+    void expiredPreviousVersionCannotRevokeAnActiveSession() throws Exception {
+        var original = login(user("USER", true, false));
+        UUID id = sessionId(original);
+        var csrf = acquireCsrf();
+        clock.set(START.plusSeconds(60));
+        var rotated = extractCookies(mvc.perform(refreshRequest(csrf, original.refresh()))
+                .andExpect(status().isNoContent()).andReturn());
+        clock.set(START.plus(Duration.ofDays(30)));
+        mvc.perform(refreshRequest(csrf, original.refresh())).andExpect(status().isUnauthorized());
+        mvc.perform(logoutRequest(csrf, original.refresh())).andExpect(status().isNoContent());
+        assertThat(revokedAt(id)).isNull();
+        mvc.perform(refreshRequest(acquireCsrf(), rotated.refresh())).andExpect(status().isNoContent());
     }
 
     @Test
@@ -328,10 +399,22 @@ class WebAuthenticationIntegrationTests {
         WebCookies rotated = extractCookies(mvc.perform(refreshRequest(csrf, first.refresh()))
                 .andExpect(status().isNoContent()).andReturn());
 
+        clock.set(START.plusSeconds(11));
+        var recovered = extractCookies(mvc.perform(refreshRequest(csrf, first.refresh()))
+                .andExpect(status().isNoContent()).andReturn());
+        UUID id = sessionId(first);
+        assertThat(version(id)).isOne();
+        assertThat(activeExpiry(id)).isEqualTo(START.plusSeconds(1).plus(Duration.ofDays(30)));
+        verifyCookie(recovered.refresh(), WEB_AUTH, 2_591_990);
+        assertThat(jdbc.queryForObject("select last_refreshed_at from auth_session where id = ?", Timestamp.class, id))
+                .isEqualTo(Timestamp.from(START.plusSeconds(1)));
+
+        clock.set(clock.instant().plusNanos(1000));
         mvc.perform(refreshRequest(csrf, first.refresh()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.type").value("urn:hemycare:problem:authentication-failed"));
-        assertThat(revokedAt(sessionId(first))).isNotNull();
+        assertThat(reason(id)).isEqualTo("REFRESH_TOKEN_REUSE");
+        assertThat(revokedAt(id)).isEqualTo(clock.instant());
         assertThat(revokedAt(sessionId(second))).isNull();
         mvc.perform(get(ME).secure(true).cookie(first.access())).andExpect(status().isUnauthorized());
         mvc.perform(get(ME).secure(true).cookie(rotated.access())).andExpect(status().isUnauthorized());
@@ -341,7 +424,27 @@ class WebAuthenticationIntegrationTests {
     }
 
     @Test
-    void expiredKnownTokenRevokesAtTheBoundaryAndUnknownTokenChangesNothing() throws Exception {
+    void unknownAndFutureVersionsCannotRotateOrLogOut(@Autowired RefreshTokens tokens) throws Exception {
+        var fixture = user("USER", true, false);
+        var cookies = login(fixture);
+        var csrf = acquireCsrf();
+        UUID id = sessionId(cookies);
+        var client = new SessionClient(ClientType.WEB, DeviceType.UNKNOWN, null, null);
+        Instant expiry = START.plus(Duration.ofDays(30));
+        var future = AuthSession.restore(id, fixture.id(), client, START, 1, START, expiry, null, null);
+        var unknown = AuthSession.restore(UUID.randomUUID(), fixture.id(), client, START, 0, null, expiry, null, null);
+        for (String invalid : List.of(tokens.issue(future, START), tokens.issue(unknown, START), cookies.access().getValue())) {
+            var credential = new Cookie(REFRESH, invalid);
+            mvc.perform(refreshRequest(csrf, credential)).andExpect(status().isUnauthorized());
+            mvc.perform(logoutRequest(csrf, credential)).andExpect(status().isNoContent());
+        }
+        assertThat(version(id)).isZero();
+        assertThat(revokedAt(id)).isNull();
+        mvc.perform(refreshRequest(acquireCsrf(), cookies.refresh())).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void expiredSessionBlocksAccessAndInvalidRefreshCannotRevoke() throws Exception {
         UserFixture user = user("USER", true, false);
         WebCookies cookies = login(user);
         UUID session = sessionId(cookies);
@@ -353,19 +456,19 @@ class WebAuthenticationIntegrationTests {
 
         mvc.perform(get(ME).secure(true).cookie(cookies.access())).andExpect(status().isOk());
         clock.set(START.plus(Duration.ofDays(30)));
-        // Sign an unexpired JWT to isolate session revocation from the normal 15-minute JWT expiry.
+        // Sign an unexpired JWT to isolate session expiration from the normal 15-minute JWT expiry.
         var access = new Cookie(ACCESS, signed(jwtEncoder, MacAlgorithm.HS256, claims(user.id(), session)
                 .issuedAt(clock.instant()).expiresAt(clock.instant().plusSeconds(900)).build()));
-        mvc.perform(get(ME).secure(true).cookie(access)).andExpect(status().isOk());
+        mvc.perform(get(ME).secure(true).cookie(access)).andExpect(status().isUnauthorized());
         mvc.perform(refreshRequest(csrf, cookies.refresh())).andExpect(status().isUnauthorized());
         mvc.perform(get(ME).secure(true).cookie(access)).andExpect(status().isUnauthorized());
-        assertThat(revokedAt(session)).isEqualTo(clock.instant());
-        assertThat(tokenIds(session)).hasSize(1);
+        assertThat(revokedAt(session)).isNull();
+        assertThat(version(session)).isZero();
         assertThat(activeExpiry(session)).isEqualTo(clock.instant());
     }
 
     @Test
-    void serializesConcurrentRotationAndRevokesTheFamilyWhenTheLoserReusesTheToken() throws Exception {
+    void serializesConcurrentRotationAndRecoversTheSameVersion() throws Exception {
         WebCookies cookies = login(user("USER", true, false));
         UUID session = sessionId(cookies);
         var csrf = acquireCsrf();
@@ -385,27 +488,32 @@ class WebAuthenticationIntegrationTests {
             start.countDown();
             assertThat(bothReady).isTrue();
             var results = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
-            assertThat(results).extracting(result -> result.getResponse().getStatus()).containsExactlyInAnyOrder(204, 401);
-            var winner = results.stream().filter(result -> result.getResponse().getStatus() == 204).findFirst().orElseThrow();
-            assertThat(tokenIds(session)).hasSize(2);
-            assertThat(activeExpiry(session)).isNotNull();
-            assertThat(revokedAt(session)).isNotNull();
-            mvc.perform(refreshRequest(csrf, extractCookies(winner).refresh())).andExpect(status().isUnauthorized());
+            assertThat(results).extracting(result -> result.getResponse().getStatus()).containsExactly(204, 204);
+            assertThat(version(session)).isOne();
+            assertThat(activeExpiry(session)).isEqualTo(START.plus(Duration.ofDays(30)));
+            assertThat(revokedAt(session)).isNull();
+            var current = extractCookies(results.getFirst()).refresh();
+            assertThat(extractCookies(results.getLast()).refresh().getValue()).isEqualTo(current.getValue());
+            mvc.perform(refreshRequest(csrf, current)).andExpect(status().isNoContent());
+            assertThat(version(session)).isEqualTo(2);
         }
     }
 
     @Test
-    void rollingBackAfterRotationRestoresTheOriginalUnconsumedToken() throws Exception {
+    void rollingBackAfterRotationRestoresTheOriginalVersion() throws Exception {
         WebCookies cookies = login(user("USER", true, false));
         UUID session = sessionId(cookies);
 
+        clock.set(START.plusSeconds(30));
         assertThatIllegalStateException().isThrownBy(() ->
                 new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                     assertThat(authentication.refresh(cookies.refresh().getValue(), ClientType.WEB)).isPresent();
                     throw new IllegalStateException("Force rollback after rotation");
                 }));
-        assertThat(tokenIds(session)).hasSize(1);
-        assertThat(activeExpiry(session)).isNotNull();
+        assertThat(version(session)).isZero();
+        assertThat(activeExpiry(session)).isEqualTo(START.plus(Duration.ofDays(30)));
+        assertThat(jdbc.queryForObject("select last_refreshed_at from auth_session where id = ?", Timestamp.class, session))
+                .isNull();
         assertThat(revokedAt(session)).isNull();
         mvc.perform(refreshRequest(acquireCsrf(), cookies.refresh())).andExpect(status().isNoContent());
     }
@@ -453,7 +561,8 @@ class WebAuthenticationIntegrationTests {
     @Test
     void webLifecycleCannotRotateOrRevokeMobileSessions() throws Exception {
         UserFixture fixture = user("USER", true, false);
-        var mobile = authentication.login(new Credentials(fixture.email(), PASSWORD), ClientType.MOBILE).tokens();
+        var mobile = authentication.login(new Credentials(fixture.email(), PASSWORD),
+                new SessionClient(ClientType.NATIVE_APP, DeviceType.MOBILE, null, null)).tokens();
         UUID session = UUID.fromString(jwtDecoder.decode(mobile.accessToken()).getClaimAsString("sid"));
         var refresh = new Cookie(REFRESH, mobile.refreshToken());
         mvc.perform(refreshRequest(acquireCsrf(), refresh)).andExpect(status().isUnauthorized());
@@ -461,7 +570,7 @@ class WebAuthenticationIntegrationTests {
                 .andExpect(status().isNoContent());
         mvc.perform(logoutRequest(acquireCsrf(), refresh)).andExpect(status().isNoContent());
         assertThat(revokedAt(session)).isNull();
-        assertThat(tokenIds(session)).hasSize(1);
+        assertThat(version(session)).isZero();
     }
 
     @Test
@@ -616,8 +725,12 @@ class WebAuthenticationIntegrationTests {
         return UUID.fromString(jwtDecoder.decode(cookies.access().getValue()).getClaimAsString("sid"));
     }
 
-    private List<UUID> tokenIds(UUID session) {
-        return jdbc.queryForList("select id from refresh_token where session_id = ?", UUID.class, session);
+    private long version(UUID session) {
+        return jdbc.queryForObject("select refresh_version from auth_session where id = ?", Long.class, session);
+    }
+
+    private String reason(UUID session) {
+        return jdbc.queryForObject("select revocation_reason from auth_session where id = ?", String.class, session);
     }
 
     private Instant revokedAt(UUID session) {
@@ -626,12 +739,12 @@ class WebAuthenticationIntegrationTests {
     }
 
     private Instant activeExpiry(UUID session) {
-        return jdbc.queryForObject("select expires_at from refresh_token where session_id = ? and used_at is null",
+        return jdbc.queryForObject("select expires_at from auth_session where id = ?",
                 Timestamp.class, session).toInstant();
     }
 
     private static JwtClaimsSet.Builder claims(UUID user, UUID session) {
-        return JwtClaimsSet.builder().issuer(ISSUER).audience(List.of(AUDIENCE)).subject(user.toString())
+        return JwtClaimsSet.builder().issuer(ISSUER).audience(List.of(ACCESS_AUDIENCE)).subject(user.toString())
                 .issuedAt(START.minusSeconds(1)).expiresAt(START.plusSeconds(900))
                 .claim("sid", session.toString()).claim("role", "USER");
     }

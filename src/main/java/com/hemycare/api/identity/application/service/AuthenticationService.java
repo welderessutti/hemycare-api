@@ -5,12 +5,11 @@ import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.application.port.out.AccessTokenIssuer;
 import com.hemycare.api.identity.application.port.out.AuthenticationSessions;
 import com.hemycare.api.identity.application.port.out.PasswordVerifier;
-import com.hemycare.api.identity.application.port.out.RefreshTokenSecrets;
+import com.hemycare.api.identity.application.port.out.RefreshTokens;
 import com.hemycare.api.identity.application.port.out.UserAccounts;
 import com.hemycare.api.identity.domain.*;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
@@ -22,24 +21,24 @@ public final class AuthenticationService implements AuthenticationUseCases {
     private final AuthenticationSessions sessions;
     private final PasswordVerifier passwords;
     private final AccessTokenIssuer accessTokens;
-    private final RefreshTokenSecrets refreshTokens;
+    private final RefreshTokens refreshTokens;
     private final Clock clock;
-    private final Duration refreshLifetime;
+    private final SessionPolicy policy;
 
     public AuthenticationService(UserAccounts accounts, AuthenticationSessions sessions, PasswordVerifier passwords,
-                                 AccessTokenIssuer accessTokens, RefreshTokenSecrets refreshTokens, Clock clock,
-                                 Duration refreshLifetime) {
+                                 AccessTokenIssuer accessTokens, RefreshTokens refreshTokens, Clock clock,
+                                 SessionPolicy policy) {
         this.accounts = accounts;
         this.sessions = sessions;
         this.passwords = passwords;
         this.accessTokens = accessTokens;
         this.refreshTokens = refreshTokens;
         this.clock = clock;
-        this.refreshLifetime = refreshLifetime;
+        this.policy = policy;
     }
 
     @Override
-    public LoginResult login(Credentials credentials, ClientType client) {
+    public LoginResult login(Credentials credentials, SessionClient client) {
         String email = credentials.email().strip().toLowerCase(Locale.ROOT);
         var user = accounts.findByEmail(email);
         if (!passwords.matches(credentials.password(), user.map(User::passwordHash))) {
@@ -48,49 +47,38 @@ public final class AuthenticationService implements AuthenticationUseCases {
 
         User authenticatedUser = user.filter(User::enabled).orElseThrow(AuthenticationRejectedException::new);
         Instant now = now();
-        AuthSession session = sessions.insert(AuthSession.start(authenticatedUser.id(), client, now));
+        AuthSession session = sessions.insert(AuthSession.start(authenticatedUser.id(), client, now, policy));
         var tokens = issueTokens(session, authenticatedUser.role(), now);
         return new LoginResult(identityOf(authenticatedUser), tokens);
     }
 
     @Override
     public Optional<IssuedTokens> refresh(String token, ClientType client) {
-        var hash = refreshTokens.hash(token);
-        var lockedSession = hash.flatMap(sessions::findSessionId)
-                .flatMap(sessions::lock)
-                .filter(session -> session.isActiveFor(client));
-        if (lockedSession.isEmpty()) {
+        var verified = refreshTokens.verify(token);
+        if (verified.isEmpty()) {
             return Optional.empty();
         }
-
-        AuthSession session = lockedSession.orElseThrow();
-        var storedToken = hash.flatMap(sessions::findToken)
-                .filter(stored -> stored.sessionId().equals(session.id()));
-        if (storedToken.isEmpty()) {
+        var proof = verified.orElseThrow();
+        var locked = sessions.lock(proof.sessionId());
+        if (locked.isEmpty()) {
             return Optional.empty();
         }
-
-        RefreshToken current = storedToken.orElseThrow();
-        Instant now = now();
-        if (current.isExpiredOrUsed(now)) {
-            session.revoke(now);
-            sessions.update(session);
-            return Optional.empty();
-        }
-        if (now.isBefore(current.createdAt())) {
-            return Optional.empty();
-        }
-
+        AuthSession session = locked.orElseThrow();
         var role = accounts.findEnabledRole(session.userId());
-        if (role.isEmpty()) {
+        // The token may expire while waiting for another rotation to commit.
+        Instant now = now();
+        if (role.isEmpty() || !now.isBefore(proof.expiresAt())) {
             return Optional.empty();
         }
 
-        current.consume(now);
-        sessions.storeConsumption(current);
-        session.renew(now);
-        sessions.update(session);
-        return Optional.of(issueTokens(session, role.orElseThrow(), now));
+        var result = session.refresh(proof.version(), client, now, policy);
+        if (result == AuthSession.RefreshResult.ROTATED || result == AuthSession.RefreshResult.REVOKED) {
+            sessions.update(session);
+        }
+        return switch (result) {
+            case ROTATED, RECOVERED -> Optional.of(issueTokens(session, role.orElseThrow(), now));
+            case REVOKED, REJECTED -> Optional.empty();
+        };
     }
 
     @Override
@@ -99,18 +87,20 @@ public final class AuthenticationService implements AuthenticationUseCases {
         var session = access.isPresent()
                 ? sessions.lock(access.orElseThrow().sessionId())
                 .filter(locked -> locked.userId().equals(access.orElseThrow().userId()))
-                : refreshTokens.hash(refreshToken).flatMap(sessions::findSessionId).flatMap(sessions::lock);
+                : refreshTokens.verify(refreshToken).flatMap(proof -> sessions.lock(proof.sessionId())
+                        .filter(locked -> proof.version() <= locked.refreshVersion() && now().isBefore(proof.expiresAt())));
 
-        session.filter(locked -> locked.isActiveFor(client))
+        Instant now = now();
+        session.filter(locked -> locked.isActiveFor(client, now))
                 .ifPresent(locked -> {
-                    locked.revoke(now());
+                    locked.revoke(now, RevocationReason.LOGOUT);
                     sessions.update(locked);
                 });
     }
 
     @Override
     public Role authenticatedRole(AccessIdentity identity) {
-        return accounts.findActiveSessionRole(identity.userId(), identity.sessionId())
+        return accounts.findActiveSessionRole(identity.userId(), identity.sessionId(), now())
                 .orElseThrow(AuthenticationRejectedException::new);
     }
 
@@ -126,10 +116,8 @@ public final class AuthenticationService implements AuthenticationUseCases {
     }
 
     private IssuedTokens issueTokens(AuthSession session, Role role, Instant now) {
-        String secret = refreshTokens.generate();
-        var hash = refreshTokens.hash(secret).orElseThrow();
-        sessions.insert(RefreshToken.issue(session.id(), hash, now, now.plus(refreshLifetime)));
-        return new IssuedTokens(accessTokens.issue(session, role, now), secret);
+        return new IssuedTokens(accessTokens.issue(session, role, now), refreshTokens.issue(session, now),
+                session.expiresAt().truncatedTo(ChronoUnit.SECONDS));
     }
 
     private Instant now() {

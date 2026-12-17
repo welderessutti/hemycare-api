@@ -4,6 +4,7 @@ import com.hemycare.api.identity.domain.Role;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,7 +19,7 @@ interface UserRepository extends JpaRepository<UserEntity, UUID> {
             select u.role from UserEntity u
             join AuthSessionEntity s on s.userId = u.id
             where u.id = :userId and u.enabled = true
-              and s.id = :sessionId and s.revokedAt is null
+              and s.id = :sessionId and s.revokedAt is null and s.expiresAt > :now
             """)
-    Optional<Role> findActiveSessionRole(UUID userId, UUID sessionId);
+    Optional<Role> findActiveSessionRole(UUID userId, UUID sessionId, Instant now);
 }

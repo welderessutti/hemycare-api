@@ -4,10 +4,9 @@ import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
 import com.hemycare.api.identity.application.port.out.AccessTokenIssuer;
 import com.hemycare.api.identity.application.port.out.AuthenticationSessions;
 import com.hemycare.api.identity.application.port.out.PasswordVerifier;
-import com.hemycare.api.identity.application.port.out.RefreshTokenSecrets;
+import com.hemycare.api.identity.application.port.out.RefreshTokens;
 import com.hemycare.api.identity.application.port.out.UserAccounts;
 import com.hemycare.api.identity.application.service.AuthenticationService;
-import com.hemycare.api.identity.infrastructure.security.OpaqueRefreshTokens;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -37,18 +36,13 @@ class AuthenticationConfiguration {
     }
 
     @Bean
-    RefreshTokenSecrets refreshTokenSecrets() {
-        return new OpaqueRefreshTokens();
-    }
-
-    @Bean
     AuthenticationUseCases authenticationUseCases(UserAccounts accounts, AuthenticationSessions sessions,
                                                   PasswordVerifier passwords, AccessTokenIssuer accessTokens,
-                                                  RefreshTokenSecrets refreshTokens, Clock clock,
+                                                  RefreshTokens refreshTokens, Clock clock,
                                                   AuthenticationProperties properties,
                                                   PlatformTransactionManager manager) {
         var service = new AuthenticationService(accounts, sessions, passwords, accessTokens, refreshTokens, clock,
-                properties.refreshLifetime());
+                properties.sessionPolicy());
         return new TransactionalAuthentication(service, manager);
     }
 }
