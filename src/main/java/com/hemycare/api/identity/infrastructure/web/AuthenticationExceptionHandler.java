@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
-class AuthExceptionHandler {
+class AuthenticationExceptionHandler {
     @ExceptionHandler(AuthenticationRejectedException.class)
     ResponseEntity<ProblemDetail> authenticationFailed() {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)

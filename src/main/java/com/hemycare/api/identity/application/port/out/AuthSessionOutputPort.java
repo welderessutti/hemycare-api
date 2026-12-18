@@ -7,12 +7,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface AuthenticationSessions {
+public interface AuthSessionOutputPort {
     AuthSession insert(AuthSession session);
 
     void update(AuthSession session);
 
-    List<AuthSession> lockNonRevoked(UUID userId, ClientType clientType);
+    List<AuthSession> lockNonRevokedSessions(UUID userId, ClientType clientType);
 
-    Optional<AuthSession> lock(UUID sessionId);
+    Optional<AuthSession> lockById(UUID sessionId);
 }

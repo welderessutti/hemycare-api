@@ -1,5 +1,6 @@
 package com.hemycare.api;
 
+import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ class ArchitectureTests {
 
     @Test
     void keepsDomainAndApplicationIndependentOfInfrastructure() {
-        var core = new ClassFileImporter().withImportOption(PRODUCTION_CLASSES)
+        JavaClasses core = new ClassFileImporter().withImportOption(PRODUCTION_CLASSES)
                 .importPackages("com.hemycare.api.identity");
 
         classes().that().resideInAPackage("..identity.domain..")

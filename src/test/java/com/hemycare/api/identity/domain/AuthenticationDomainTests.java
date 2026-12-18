@@ -23,8 +23,8 @@ class AuthenticationDomainTests {
         UUID id = UUID.randomUUID();
         LocalDate birthDate = LocalDate.of(2000, 1, 1);
         String name = "𐐀".repeat(150);
-        var user = new User(id, "user@example.org", "encoded", Role.USER, true);
-        var profile = new Profile(id, name, birthDate);
+        User user = new User(id, "user@example.org", "encoded", Role.USER, true);
+        Profile profile = new Profile(id, name, birthDate);
 
         assertThat(profile.userId()).isEqualTo(user.id());
         assertThat(profile.fullName()).isEqualTo(name);
@@ -38,7 +38,7 @@ class AuthenticationDomainTests {
     @Test
     void requiresConsistentPersistedState() {
         UUID id = UUID.randomUUID();
-        var session = AuthSession.start(id, WEB, START, POLICY);
+        AuthSession session = AuthSession.start(id, WEB, START, POLICY);
         assertThat(session.id()).isNull();
         assertThat(session).isNotEqualTo(AuthSession.start(id, WEB, START, POLICY));
         assertThat(session.refreshVersion()).isZero();
@@ -58,7 +58,7 @@ class AuthenticationDomainTests {
 
     @Test
     void rejectsInvalidVersionsAndClientWithoutMutationAndCapsExpiration() {
-        var session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
+        AuthSession session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
         for (long version : new long[]{-1, 1}) {
             assertThat(session.refresh(version, ClientType.WEB, START, POLICY)).isEqualTo(AuthSession.RefreshResult.REJECTED);
         }
@@ -71,7 +71,7 @@ class AuthenticationDomainTests {
 
     @Test
     void twoVersionsBehindRevokesEvenAtTheInstantOfRotation() {
-        var session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
+        AuthSession session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
         session.refresh(0, ClientType.WEB, START, POLICY);
         session.refresh(1, ClientType.WEB, START, POLICY);
         assertThat(session.refresh(0, ClientType.WEB, START, POLICY)).isEqualTo(AuthSession.RefreshResult.REVOKED);
@@ -81,7 +81,7 @@ class AuthenticationDomainTests {
 
     @Test
     void recoveryDoesNotExtendTheWindowAndRevocationIsFinal() {
-        var session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
+        AuthSession session = AuthSession.start(UUID.randomUUID(), WEB, START, POLICY);
         session.refresh(0, ClientType.WEB, START, POLICY);
         Instant boundary = START.plusSeconds(10);
         assertThat(session.refresh(0, ClientType.WEB, boundary, POLICY)).isEqualTo(AuthSession.RefreshResult.RECOVERED);

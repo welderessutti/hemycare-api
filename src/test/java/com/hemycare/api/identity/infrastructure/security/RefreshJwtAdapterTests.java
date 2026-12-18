@@ -1,16 +1,18 @@
 package com.hemycare.api.identity.infrastructure.security;
 
+import com.hemycare.api.identity.application.port.out.AccessTokenIssuerOutputPort;
+import com.hemycare.api.identity.application.port.out.RefreshTokenOutputPort.VerifiedRefreshToken;
 import com.hemycare.api.identity.domain.AuthSession;
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.DeviceType;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.domain.SessionClient;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
+import com.nimbusds.jwt.SignedJWT;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 
-import javax.crypto.spec.SecretKeySpec;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -19,17 +21,19 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class RefreshJwtTokensTests {
+class RefreshJwtAdapterTests {
     private static final Instant NOW = Instant.parse("2030-01-01T00:00:00Z");
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private final AuthenticationProperties properties = new AuthenticationProperties(secret(), secret(),
             "https://example.test", "access", secret(), "refresh", Duration.ofMinutes(15),
             Duration.ofDays(30), Duration.ofDays(180), Duration.ofSeconds(10), true, List.of());
-    private final RefreshJwtTokens tokens = new RefreshJwtTokens(properties, clock);
+    private final RefreshJwtAdapter tokens = new RefreshJwtAdapter(properties, clock);
     private final UUID id = UUID.randomUUID();
     private final SecretKeySpec key = new SecretKeySpec(Base64.getDecoder().decode(properties.refreshSigningSecret()),
             "HmacSHA256");
@@ -37,23 +41,23 @@ class RefreshJwtTokensTests {
 
     @Test
     void issuesOnlyRefreshClaimsAndRejectsSubstitutionInBothDirections() throws java.text.ParseException {
-        var session = AuthSession.restore(id, UUID.randomUUID(), new SessionClient(ClientType.WEB, DeviceType.UNKNOWN,
+        AuthSession session = AuthSession.restore(id, UUID.randomUUID(), new SessionClient(ClientType.WEB, DeviceType.UNKNOWN,
                 null, null), NOW, 0, null, NOW.plusSeconds(3600), null, null);
         String refresh = tokens.issue(session, NOW);
-        var proof = tokens.verify(refresh).orElseThrow();
+        VerifiedRefreshToken proof = tokens.verify(refresh).orElseThrow();
         assertThat(proof.sessionId()).isEqualTo(id);
         assertThat(proof.version()).isZero();
         assertThat(proof.expiresAt()).isEqualTo(session.expiresAt());
-        var jwt = com.nimbusds.jwt.SignedJWT.parse(refresh);
+        SignedJWT jwt = com.nimbusds.jwt.SignedJWT.parse(refresh);
         assertThat(jwt.getHeader().getType().toString()).isEqualTo("refresh+jwt");
         assertThat(jwt.getHeader().getAlgorithm().getName()).isEqualTo("HS256");
         assertThat(jwt.getJWTClaimsSet().getClaims()).containsOnlyKeys("iss", "aud", "sid", "ver", "iat", "exp");
         assertThat(jwt.getJWTClaimsSet().getIssueTime().toInstant()).isEqualTo(NOW);
-        var access = new AccessJwtConfiguration();
-        var accessKey = access.accessJwtSigningKey(properties);
-        var decoder = access.accessJwtDecoder(accessKey, properties, clock);
+        AccessJwtConfiguration access = new AccessJwtConfiguration();
+        SecretKey accessKey = access.accessJwtSigningKey(properties);
+        JwtDecoder decoder = access.accessJwtDecoder(accessKey, properties, clock);
         assertThatThrownBy(() -> decoder.decode(refresh)).isInstanceOf(JwtException.class);
-        var issuer = access.accessTokenIssuer(access.accessJwtEncoder(accessKey), properties);
+        AccessTokenIssuerOutputPort issuer = access.accessTokenIssuer(access.accessJwtEncoder(accessKey), properties);
         assertThat(tokens.verify(issuer.issue(session, Role.USER, NOW))).isEmpty();
     }
 
@@ -65,7 +69,7 @@ class RefreshJwtTokensTests {
         for (String name : List.of("iss", "aud", "iat", "exp", "sid", "ver")) {
             assertThat(tokens.verify(sign(claims().claims(values -> values.remove(name)), "refresh+jwt"))).isEmpty();
         }
-        for (var invalid : List.of(claims().issuer("https://other.test"), claims().audience(List.of("access")),
+        for (JwtClaimsSet.Builder invalid : List.of(claims().issuer("https://other.test"), claims().audience(List.of("access")),
                 claims().audience(List.of("refresh", "access")), claims().issuedAt(NOW.plusSeconds(1)),
                 claims().issuedAt(NOW.minusSeconds(1)).expiresAt(NOW), claims().claim("sid", "1-2-3-4-5"),
                 claims().claim("sid", 123), claims().claim("ver", -1), claims().claim("ver", "0"),
@@ -94,7 +98,7 @@ class RefreshJwtTokensTests {
     }
 
     private String sign(JwtClaimsSet.Builder claims, String type) {
-        var header = JwsHeader.with(MacAlgorithm.HS256);
+        JwsHeader.Builder header = JwsHeader.with(MacAlgorithm.HS256);
         if (type != null) header.type(type);
         return encoder.encode(JwtEncoderParameters.from(header.build(), claims.build())).getTokenValue();
     }

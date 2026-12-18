@@ -5,6 +5,6 @@ import com.hemycare.api.identity.domain.Role;
 
 import java.time.Instant;
 
-public interface AccessTokenIssuer {
+public interface AccessTokenIssuerOutputPort {
     String issue(AuthSession session, Role role, Instant now);
 }

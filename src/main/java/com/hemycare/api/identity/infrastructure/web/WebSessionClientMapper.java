@@ -6,11 +6,11 @@ import com.hemycare.api.identity.domain.SessionClient;
 
 import java.util.Locale;
 
-final class WebSessionClient {
-    private WebSessionClient() {
+final class WebSessionClientMapper {
+    private WebSessionClientMapper() {
     }
 
-    static SessionClient from(String userAgent) {
+    static SessionClient fromUserAgent(String userAgent) {
         String agent = userAgent == null ? "" : userAgent.toLowerCase(Locale.ROOT);
         return new SessionClient(ClientType.WEB, device(agent), operatingSystem(agent), browser(agent));
     }

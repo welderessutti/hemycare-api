@@ -11,7 +11,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "profile")
-class ProfileEntity {
+class ProfileJpaEntity {
     @Id
     private UUID userId;
 
@@ -21,7 +21,7 @@ class ProfileEntity {
     @Column(nullable = false)
     private LocalDate birthDate;
 
-    protected ProfileEntity() {
+    protected ProfileJpaEntity() {
     }
 
     Profile toDomain() {

@@ -8,7 +8,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface UserAccounts {
+public interface UserAccountOutputPort {
     Optional<User> findByEmail(String normalizedEmail);
 
     Optional<User> lockForLogin(UUID userId);

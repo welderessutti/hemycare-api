@@ -23,7 +23,7 @@ public enum AuthProblem {
     }
 
     public ProblemDetail body() {
-        var problem = ProblemDetail.forStatusAndDetail(status, detail);
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
         problem.setType(type);
         return problem;
     }

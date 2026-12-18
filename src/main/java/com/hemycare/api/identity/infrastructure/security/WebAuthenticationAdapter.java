@@ -1,7 +1,7 @@
 package com.hemycare.api.identity.infrastructure.security;
 
-import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.AccessIdentity;
-import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.IssuedTokens;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.AccessIdentity;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.IssuedTokens;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
 import jakarta.servlet.http.Cookie;
@@ -18,13 +18,14 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
 @Component
-public final class WebAuthentication {
+public final class WebAuthenticationAdapter {
     private static final String ACCESS_COOKIE = "hemycare_access";
     private static final String REFRESH_COOKIE = "hemycare_refresh";
     private static final String ACCESS_PATH = "/api";
@@ -36,15 +37,15 @@ public final class WebAuthentication {
     private final Clock clock;
     private final DefaultBearerTokenResolver bearer = new DefaultBearerTokenResolver();
 
-    WebAuthentication(AuthenticationProperties properties, JwtDecoder decoder, Clock clock) {
+    WebAuthenticationAdapter(AuthenticationProperties properties, JwtDecoder decoder, Clock clock) {
         this.properties = properties;
         this.decoder = decoder;
         this.clock = clock;
     }
 
     String resolveAccessToken(HttpServletRequest request) {
-        var accessCookies = cookieValues(request, ACCESS_COOKIE);
-        var authorization = Collections.list(request.getHeaders(HttpHeaders.AUTHORIZATION));
+        List<String> accessCookies = cookieValues(request, ACCESS_COOKIE);
+        ArrayList<String> authorization = Collections.list(request.getHeaders(HttpHeaders.AUTHORIZATION));
         if (accessCookies.size() > 1 || authorization.size() > 1
                 || (!accessCookies.isEmpty() && !authorization.isEmpty())) {
             throw new OAuth2AuthenticationException(new OAuth2Error("invalid_request"));
@@ -53,12 +54,12 @@ public final class WebAuthentication {
     }
 
     public String refreshToken(HttpServletRequest request) {
-        var cookies = cookieValues(request, REFRESH_COOKIE);
+        List<String> cookies = cookieValues(request, REFRESH_COOKIE);
         return cookies.size() == 1 ? cookies.getFirst() : null;
     }
 
     public Optional<AccessIdentity> logoutIdentity(HttpServletRequest request) {
-        var cookies = cookieValues(request, ACCESS_COOKIE);
+        List<String> cookies = cookieValues(request, ACCESS_COOKIE);
         if (cookies.size() != 1 || cookies.getFirst().isEmpty()) {
             return Optional.empty();
         }

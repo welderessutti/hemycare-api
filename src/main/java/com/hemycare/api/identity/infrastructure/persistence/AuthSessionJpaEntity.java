@@ -12,7 +12,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "auth_session")
-class AuthSessionEntity {
+class AuthSessionJpaEntity {
     @Id
     @DatabaseGeneratedId
     private UUID id;
@@ -51,10 +51,10 @@ class AuthSessionEntity {
     @Column(length = 50)
     private RevocationReason revocationReason;
 
-    protected AuthSessionEntity() {
+    protected AuthSessionJpaEntity() {
     }
 
-    AuthSessionEntity(AuthSession session) {
+    AuthSessionJpaEntity(AuthSession session) {
         userId = session.userId();
         clientType = session.client().clientType();
         deviceType = session.client().deviceType();
@@ -73,7 +73,7 @@ class AuthSessionEntity {
     }
 
     AuthSession toDomain() {
-        var client = new SessionClient(clientType, deviceType, operatingSystem, browser);
+        SessionClient client = new SessionClient(clientType, deviceType, operatingSystem, browser);
         return AuthSession.restore(id, userId, client, createdAt, refreshVersion, lastRefreshedAt,
                 expiresAt, revokedAt, revocationReason);
     }

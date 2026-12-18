@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpResponse;
@@ -17,7 +18,7 @@ import org.springframework.security.web.csrf.CsrfException;
 
 import java.io.IOException;
 
-final class SecurityProblemHandlers implements AuthenticationEntryPoint, AccessDeniedHandler {
+final class SecurityProblemHandler implements AuthenticationEntryPoint, AccessDeniedHandler {
     private final JacksonJsonHttpMessageConverter json = new JacksonJsonHttpMessageConverter();
 
     @Override
@@ -35,7 +36,7 @@ final class SecurityProblemHandlers implements AuthenticationEntryPoint, AccessD
     }
 
     void write(ServerHttpResponse response, AuthProblem error) throws IOException {
-        var problem = error.body();
+        ProblemDetail problem = error.body();
         response.setStatusCode(HttpStatusCode.valueOf(problem.getStatus()));
         json.write(problem, MediaType.APPLICATION_PROBLEM_JSON, response);
     }

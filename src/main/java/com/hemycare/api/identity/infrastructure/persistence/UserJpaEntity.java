@@ -14,7 +14,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "app_user")
-class UserEntity {
+class UserJpaEntity {
     @Id
     @DatabaseGeneratedId
     private UUID id;
@@ -38,7 +38,7 @@ class UserEntity {
     @Column(nullable = false, insertable = false)
     private Instant updatedAt;
 
-    protected UserEntity() {
+    protected UserJpaEntity() {
     }
 
     User toDomain() {

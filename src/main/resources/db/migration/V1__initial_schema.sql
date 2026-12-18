@@ -65,14 +65,14 @@ CREATE TABLE auth_session
         CHECK (device_type IN ('DESKTOP', 'MOBILE', 'TABLET', 'UNKNOWN')),
     CONSTRAINT ck_auth_session_refresh
         CHECK (refresh_version >= 0 AND (refresh_version = 0) = (last_refreshed_at IS NULL)
-               AND (last_refreshed_at IS NULL OR last_refreshed_at >= created_at)),
+            AND (last_refreshed_at IS NULL OR last_refreshed_at >= created_at)),
     CONSTRAINT ck_auth_session_expiration
         CHECK (expires_at > COALESCE(last_refreshed_at, created_at)),
     CONSTRAINT ck_auth_session_revocation
         CHECK ((revoked_at IS NULL AND revocation_reason IS NULL)
-               OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL
-                   AND revoked_at >= COALESCE(last_refreshed_at, created_at)
-                   AND revocation_reason IN ('LOGOUT', 'REFRESH_TOKEN_REUSE', 'NEW_LOGIN', 'EXPIRED')))
+            OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL
+                AND revoked_at >= COALESCE(last_refreshed_at, created_at)
+                AND revocation_reason IN ('LOGOUT', 'REFRESH_TOKEN_REUSE', 'NEW_LOGIN', 'EXPIRED')))
 );
 
 -- ============================================================

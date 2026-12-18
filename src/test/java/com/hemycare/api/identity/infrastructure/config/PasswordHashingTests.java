@@ -1,5 +1,6 @@
 package com.hemycare.api.identity.infrastructure.config;
 
+import com.hemycare.api.identity.application.port.out.PasswordVerificationOutputPort;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -27,7 +28,7 @@ class PasswordHashingTests {
         String first = encoder.encode(PASSWORD);
         String second = encoder.encode(PASSWORD);
         assertThat(first).startsWith("$argon2id$v=19$m=19456,t=2,p=1$").doesNotContain(pepper, PASSWORD);
-        var parts = first.split("[$]");
+        String[] parts = first.split("[$]");
         assertThat(Base64.getDecoder().decode(parts[4])).hasSize(16);
         assertThat(Base64.getDecoder().decode(parts[5])).hasSize(32);
         assertThat(second).isNotEqualTo(first);
@@ -53,9 +54,9 @@ class PasswordHashingTests {
 
     @Test
     void unknownAccountsVerifyAgainstOneReusableHashButNeverAuthenticate() {
-        var generated = new ArrayList<String>();
-        var checked = new ArrayList<String>();
-        var verifier = new AuthenticationConfiguration().passwordVerifier(new PasswordEncoder() {
+        ArrayList<String> generated = new ArrayList<>();
+        ArrayList<String> checked = new ArrayList<>();
+        PasswordVerificationOutputPort verifier = new AuthenticationConfiguration().passwordVerifier(new PasswordEncoder() {
             @Override
             public String encode(CharSequence password) {
                 String hash = encoder.encode(password);
@@ -81,7 +82,7 @@ class PasswordHashingTests {
     @Test
     void rejectsMissingInvalidOrSharedPepperAtStartup(CapturedOutput output) {
         String accessSigningSecret = secret(32);
-        var runner = propertiesRunner().withPropertyValues("hemycare.auth.access-signing-secret=" + accessSigningSecret);
+        ApplicationContextRunner runner = propertiesRunner().withPropertyValues("hemycare.auth.access-signing-secret=" + accessSigningSecret);
         runner.run(context -> assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(IllegalArgumentException.class));
         for (String invalid : List.of("", "!".repeat(44), secret(31), secret(33), pepper.substring(0, 43), accessSigningSecret)) {
             runner.withPropertyValues("hemycare.auth.password-pepper=" + invalid)
@@ -93,9 +94,9 @@ class PasswordHashingTests {
         }
         runner.withPropertyValues("hemycare.auth.password-pepper=" + pepper).run(context -> {
             assertThat(context).hasNotFailed();
-            var properties = context.getBean(AuthenticationProperties.class);
+            AuthenticationProperties properties = context.getBean(AuthenticationProperties.class);
             assertThat(properties.toString()).doesNotContain(accessSigningSecret, pepper);
-            var configured = new AuthenticationConfiguration().passwordEncoder(properties);
+            PasswordEncoder configured = new AuthenticationConfiguration().passwordEncoder(properties);
             assertThat(encoder.matches(PASSWORD, configured.encode(PASSWORD))).isTrue();
         });
         assertThat(output.getAll()).doesNotContain(pepper, accessSigningSecret);
@@ -108,7 +109,7 @@ class PasswordHashingTests {
         String unpadded = pepper.substring(0, 43);
         char alternate = alphabet.charAt(alphabet.indexOf(pepper.charAt(42)) + 1);
         String noncanonical = pepper.substring(0, 42) + alternate + "=";
-        var runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper);
+        ApplicationContextRunner runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper);
         for (String equivalent : List.of(unpadded, noncanonical)) {
             assertThat(Base64.getDecoder().decode(equivalent)).isEqualTo(Base64.getDecoder().decode(pepper));
             runner.withPropertyValues("hemycare.auth.access-signing-secret=" + equivalent)
@@ -120,7 +121,7 @@ class PasswordHashingTests {
 
     @Test
     void preservesSigningSecretRequirementsAtStartup() {
-        var runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper);
+        ApplicationContextRunner runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper);
         runner.run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage("HEMYCARE_ACCESS_JWT_SECRET is required"));
         for (String invalid : List.of("", "!", secret(31))) {
             runner.withPropertyValues("hemycare.auth.access-signing-secret=" + invalid)
@@ -136,7 +137,7 @@ class PasswordHashingTests {
     @Test
     void requiresIndependentRefreshKeyAudienceAndValidDurations() {
         String accessKey = secret(32);
-        var runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper,
+        ApplicationContextRunner runner = propertiesRunner().withPropertyValues("hemycare.auth.password-pepper=" + pepper,
                 "hemycare.auth.access-signing-secret=" + accessKey);
         for (String invalid : List.of("", "!", secret(31), secret(33), pepper, accessKey, accessKey.substring(0, 43))) {
             runner.withPropertyValues("hemycare.auth.refresh-signing-secret=" + invalid)

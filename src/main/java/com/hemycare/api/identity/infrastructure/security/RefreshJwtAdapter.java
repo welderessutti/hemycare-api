@@ -1,6 +1,6 @@
 package com.hemycare.api.identity.infrastructure.security;
 
-import com.hemycare.api.identity.application.port.out.RefreshTokens;
+import com.hemycare.api.identity.application.port.out.RefreshTokenOutputPort;
 import com.hemycare.api.identity.domain.AuthSession;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -8,7 +8,6 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Component;
 
-import javax.crypto.spec.SecretKeySpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,9 +17,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import javax.crypto.spec.SecretKeySpec;
 
 @Component
-final class RefreshJwtTokens implements RefreshTokens {
+final class RefreshJwtAdapter implements RefreshTokenOutputPort {
     private static final String TYPE = "refresh+jwt";
     private static final MacAlgorithm ALGORITHM = MacAlgorithm.HS256;
 
@@ -29,17 +29,17 @@ final class RefreshJwtTokens implements RefreshTokens {
     private final AuthenticationProperties properties;
     private final Clock clock;
 
-    RefreshJwtTokens(AuthenticationProperties properties, Clock clock) {
+    RefreshJwtAdapter(AuthenticationProperties properties, Clock clock) {
         this.properties = properties;
         this.clock = clock;
-        var key = new SecretKeySpec(Base64.getDecoder().decode(properties.refreshSigningSecret()), "HmacSHA256");
+        SecretKeySpec key = new SecretKeySpec(Base64.getDecoder().decode(properties.refreshSigningSecret()), "HmacSHA256");
         encoder = NimbusJwtEncoder.withSecretKey(key).algorithm(ALGORITHM).build();
-        var refreshDecoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(ALGORITHM).validateType(false).build();
-        var timestamps = new JwtTimestampValidator(Duration.ZERO);
+        NimbusJwtDecoder refreshDecoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(ALGORITHM).validateType(false).build();
+        JwtTimestampValidator timestamps = new JwtTimestampValidator(Duration.ZERO);
         timestamps.setClock(clock);
         refreshDecoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 timestamps, new JwtIssuerValidator(properties.issuer())));
-        var converter = MappedJwtClaimSetConverter.withDefaults(Map.of());
+        MappedJwtClaimSetConverter converter = MappedJwtClaimSetConverter.withDefaults(Map.of());
         refreshDecoder.setClaimSetConverter(claims -> {
             // Spring otherwise supplies a synthetic issuance time when only exp is present.
             if (claims.get("iat") == null) {
@@ -52,7 +52,7 @@ final class RefreshJwtTokens implements RefreshTokens {
 
     @Override
     public String issue(AuthSession session, Instant now) {
-        var claims = JwtClaimsSet.builder()
+        JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(properties.issuer())
                 .audience(List.of(properties.refreshAudience()))
                 .claim("sid", session.id().toString())
@@ -60,12 +60,12 @@ final class RefreshJwtTokens implements RefreshTokens {
                 .issuedAt(now.truncatedTo(ChronoUnit.SECONDS))
                 .expiresAt(session.expiresAt().truncatedTo(ChronoUnit.SECONDS))
                 .build();
-        var header = JwsHeader.with(ALGORITHM).type(TYPE).build();
+        JwsHeader header = JwsHeader.with(ALGORITHM).type(TYPE).build();
         return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
     }
 
     @Override
-    public Optional<VerifiedRefresh> verify(String token) {
+    public Optional<VerifiedRefreshToken> verify(String token) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
@@ -84,7 +84,7 @@ final class RefreshJwtTokens implements RefreshTokens {
             if (!sessionId.toString().equals(sid)) {
                 return Optional.empty();
             }
-            return Optional.of(new VerifiedRefresh(sessionId, version, jwt.getExpiresAt()));
+            return Optional.of(new VerifiedRefreshToken(sessionId, version, jwt.getExpiresAt()));
         } catch (JwtException | IllegalArgumentException ex) {
             return Optional.empty();
         }

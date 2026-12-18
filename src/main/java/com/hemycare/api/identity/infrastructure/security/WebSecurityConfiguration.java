@@ -1,8 +1,11 @@
 package com.hemycare.api.identity.infrastructure.security;
 
 import com.hemycare.api.identity.application.exception.AuthenticationRejectedException;
-import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.AccessIdentity;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort;
+import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
+import com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.AuthenticatedUser;
 import com.hemycare.api.identity.infrastructure.web.AuthProblem;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
@@ -36,14 +39,14 @@ import org.springframework.web.filter.CorsFilter;
 import java.io.IOException;
 import java.util.List;
 
-import static com.hemycare.api.identity.infrastructure.security.WebAuthentication.CSRF_HEADER;
-import static com.hemycare.api.identity.infrastructure.security.WebAuthentication.WEB_AUTH_PATH;
+import static com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.CSRF_HEADER;
+import static com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.WEB_AUTH_PATH;
 
 @Configuration(proxyBeanMethods = false)
 class WebSecurityConfiguration {
     @Bean
     CookieCsrfTokenRepository csrfTokenRepository(AuthenticationProperties properties) {
-        var repository = new CookieCsrfTokenRepository();
+        CookieCsrfTokenRepository repository = new CookieCsrfTokenRepository();
         repository.setCookieName(properties.secureCookies() ? "__Host-hemycare_csrf" : "hemycare_csrf");
         repository.setHeaderName(CSRF_HEADER);
         repository.setCookieCustomizer(cookie -> cookie.path("/").httpOnly(true)
@@ -52,14 +55,14 @@ class WebSecurityConfiguration {
     }
 
     @Bean
-    AuthenticationManager jwtAuthenticationManager(JwtDecoder decoder, AuthenticationUseCases authentication) {
-        var provider = new JwtAuthenticationProvider(decoder);
+    AuthenticationManager jwtAuthenticationManager(JwtDecoder decoder, AuthenticationInputPort authentication) {
+        JwtAuthenticationProvider provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(jwt -> {
             try {
-                var identity = AccessJwtConfiguration.identity(jwt);
-                var role = authentication.authenticatedRole(identity);
-                var principal = new WebAuthentication.AuthenticatedUser(identity, role);
-                var authority = new SimpleGrantedAuthority("ROLE_" + role.name());
+                AccessIdentity identity = AccessJwtConfiguration.identity(jwt);
+                Role role = authentication.requireAuthenticatedRole(identity);
+                AuthenticatedUser principal = new WebAuthenticationAdapter.AuthenticatedUser(identity, role);
+                SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + role.name());
                 return new JwtAuthenticationToken(jwt, principal, List.of(authority));
             } catch (AuthenticationRejectedException ex) {
                 throw new InvalidBearerTokenException("Invalid authentication");
@@ -70,20 +73,21 @@ class WebSecurityConfiguration {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, CookieCsrfTokenRepository csrfTokens,
-                                            AuthenticationProperties properties, WebAuthentication web,
+                                            AuthenticationProperties properties, WebAuthenticationAdapter webAuthentication,
                                             AuthenticationManager jwtAuthenticationManager) throws Exception {
-        var paths = PathPatternRequestMatcher.withDefaults();
-        var api = paths.matcher("/api/**");
-        var publicWebAuth = new OrRequestMatcher(
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        PathPatternRequestMatcher api = paths.matcher("/api/**");
+        OrRequestMatcher publicWebAuth = new OrRequestMatcher(
                 paths.matcher(HttpMethod.GET, WEB_AUTH_PATH + "/csrf"),
                 paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/login"),
                 paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/refresh"),
                 paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/logout")
         );
-        var problems = new SecurityProblemHandlers();
-        var converter = new BearerTokenAuthenticationConverter();
-        converter.setBearerTokenResolver(request -> publicWebAuth.matches(request) ? null : web.resolveAccessToken(request));
-        var jwtFilter = new BearerTokenAuthenticationFilter(jwtAuthenticationManager, converter);
+        SecurityProblemHandler problems = new SecurityProblemHandler();
+        BearerTokenAuthenticationConverter converter = new BearerTokenAuthenticationConverter();
+        converter.setBearerTokenResolver(request ->
+                publicWebAuth.matches(request) ? null : webAuthentication.resolveAccessToken(request));
+        BearerTokenAuthenticationFilter jwtFilter = new BearerTokenAuthenticationFilter(jwtAuthenticationManager, converter);
         jwtFilter.setAuthenticationEntryPoint(problems);
 
         // Wire the resource server filter directly so bearer-token detection never exempts cookie requests from CSRF.
@@ -106,17 +110,17 @@ class WebSecurityConfiguration {
                 .build();
     }
 
-    private CorsFilter corsFilter(AuthenticationProperties properties, SecurityProblemHandlers problems) {
-        var cors = new CorsConfiguration();
+    private CorsFilter corsFilter(AuthenticationProperties properties, SecurityProblemHandler problems) {
+        CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(properties.allowedOrigins());
         cors.setAllowCredentials(true);
         cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "OPTIONS"));
         cors.setAllowedHeaders(List.of(HttpHeaders.CONTENT_TYPE, CSRF_HEADER));
         cors.setMaxAge(600L);
 
-        var source = new UrlBasedCorsConfigurationSource();
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", cors);
-        var filter = new CorsFilter(source);
+        CorsFilter filter = new CorsFilter(source);
         filter.setCorsProcessor(new DefaultCorsProcessor() {
             @Override
             protected void rejectRequest(ServerHttpResponse response) throws IOException {

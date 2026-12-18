@@ -6,11 +6,11 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface RefreshTokens {
+public interface RefreshTokenOutputPort {
     String issue(AuthSession session, Instant now);
 
-    Optional<VerifiedRefresh> verify(String token);
+    Optional<VerifiedRefreshToken> verify(String token);
 
-    record VerifiedRefresh(UUID sessionId, long version, Instant expiresAt) {
+    record VerifiedRefreshToken(UUID sessionId, long version, Instant expiresAt) {
     }
 }

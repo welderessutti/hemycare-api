@@ -10,15 +10,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-interface AuthSessionRepository extends JpaRepository<AuthSessionEntity, UUID> {
+interface AuthSessionJpaRepository extends JpaRepository<AuthSessionJpaEntity, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
-            select s from AuthSessionEntity s
+            select s from AuthSessionJpaEntity s
             where s.userId = :userId and s.clientType = :clientType and s.revokedAt is null
             """)
-    List<AuthSessionEntity> lockNonRevoked(UUID userId, ClientType clientType);
+    List<AuthSessionJpaEntity> lockNonRevokedSessions(UUID userId, ClientType clientType);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select s from AuthSessionEntity s where s.id = :sessionId")
-    Optional<AuthSessionEntity> lockById(UUID sessionId);
+    @Query("select s from AuthSessionJpaEntity s where s.id = :sessionId")
+    Optional<AuthSessionJpaEntity> lockById(UUID sessionId);
 }

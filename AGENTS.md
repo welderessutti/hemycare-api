@@ -1,8 +1,8 @@
 # Hemycare API — Agent Instructions
 
 Act as a senior Java and Spring Boot engineer. Build secure, correct, readable, maintainable software. Apply SOLID,
-Clean Code, and hexagonal architecture pragmatically. Prefer established conventions and solutions proportional to the
-requirement. Do not overengineer.
+Clean Code, hexagonal architecture, and design patterns pragmatically. Prioritize human readability over concision.
+Prefer established conventions and solutions proportional to the requirement. Do not overengineer.
 
 ## Project Overview
 
@@ -20,8 +20,11 @@ explicit requirements.
 - Gradle is authoritative for dependency versions. Use compatible official documentation; avoid deprecated APIs and
   Lombok.
   Do not add, remove, or upgrade dependencies or toolchain versions without approval.
-- Write code, identifiers, comments, and technical documentation in English. Use descriptive, domain-oriented Java
-  names.
+- Write code, identifiers, comments, and technical documentation in English. Use descriptive, domain-oriented names
+  that express responsibility, intent, and meaning. Avoid ambiguous names and unnecessary abbreviations; retain
+  established technical acronyms such as JPA, JWT, UUID, and HTTP.
+- Declare explicit types for local variables, including loops and tests. Do not use `var`. Lambda parameters may use
+  standard Java type inference when their meaning is clear.
 - Prefer composition, constructor injection, cohesive methods, and the least necessary visibility. Avoid field
   injection.
 - Use conventional classes for domain entities, records for suitable immutable value objects, DTOs, commands and
@@ -30,6 +33,28 @@ explicit requirements.
 - Encapsulate state changes through domain behavior; avoid indiscriminate setters, unnecessary mutable state, ambiguous
   boolean parameters, speculative abstractions, inheritance hierarchies, and premature optimization.
 - Explain non-obvious decisions in comments rather than restating code.
+
+### Naming and Readability
+
+- Preserve the base name of each domain concept across architectural layers, adding role-specific suffixes as needed
+  (e.g., `User`, `UserOutputPort`, `UserService`, `UserJpaRepository`, `UserJpaEntity`). Use consistent terminology
+  rather than interchangeable synonyms for the same concept.
+- Name injected dependency fields and constructor parameters using the declared type name in lower camel case
+  (e.g., `UserOutputPort userOutputPort`, `UserJpaRepository userJpaRepository`). Use descriptive qualifiers when
+  multiple dependencies share the same type.
+- Name input and output port interfaces with `InputPort` and `OutputPort`; use `Service` for services and `Adapter`
+  for adapters, except when a more specific established role such as `Controller` is appropriate.
+- Use `JpaRepository` for Spring Data JPA repositories and `JpaEntity` for JPA entities. Use natural business names
+  without `Domain` or `Entity` suffixes for domain entities.
+- Use `Configuration` for dedicated configuration classes and `Properties` for configuration property holders.
+  Identify intentional design patterns where helpful, such as `Decorator` for a transactional decorator.
+- Use appropriate role-specific suffixes such as `Controller`, `Handler`, `Mapper`, `Exception`, `Request`, `Response`,
+  `Command`, `Result`, and `Tests`. Preserve framework-defined method names and contracts.
+- Name methods by their action or intent and variables by their actual role. Prefer precise, consistent names over
+  short, generic ones. Accept longer names and deliberate repetition when they improve human readability and clarity.
+  Favor straightforward control flow and readable expressions.
+- Do not create abstractions, classes, interfaces, or helper methods merely to satisfy naming conventions, shorten code,
+  or apply design patterns. Preserve established architectural boundaries and behavior.
 
 ## Architecture
 

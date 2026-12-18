@@ -9,21 +9,21 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface AuthenticationUseCases {
-    LoginResult login(Credentials credentials, SessionClient client);
+public interface AuthenticationInputPort {
+    LoginResult login(LoginCommand credentials, SessionClient client);
 
-    Optional<IssuedTokens> refresh(String token, ClientType client);
+    Optional<IssuedTokens> refresh(String refreshToken, ClientType clientType);
 
-    void logout(Optional<AccessIdentity> access, String refreshToken, ClientType client);
+    void logout(Optional<AccessIdentity> access, String refreshToken, ClientType clientType);
 
-    Role authenticatedRole(AccessIdentity identity);
+    Role requireAuthenticatedRole(AccessIdentity identity);
 
     CurrentIdentity currentIdentity(UUID userId);
 
-    record Credentials(String email, String password) {
+    record LoginCommand(String email, String password) {
         @Override
         public String toString() {
-            return "Credentials[redacted]";
+            return "LoginCommand[redacted]";
         }
     }
 

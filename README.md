@@ -116,9 +116,9 @@ The implemented `com.hemycare.api.identity` module follows hexagonal architectur
 | Package | Responsibility |
 | --- | --- |
 | `domain` | Entities, value objects and state transitions |
-| `application.port.in` and `application.port.out` | Authentication use cases and outbound contracts |
+| `application.port.in` and `application.port.out` | `AuthenticationInputPort` and outbound contracts ending in `OutputPort` |
 | `application.service` and `application.exception` | Orchestration and application failures |
-| `infrastructure.config`, `persistence`, `security` and `web` | Wiring, transaction decorator, JPA adapters, security and HTTP contracts |
+| `infrastructure.config`, `persistence`, `security` and `web` | Wiring, `TransactionalAuthenticationDecorator`, `IdentityPersistenceAdapter`, security and HTTP contracts |
 
 The transaction decorator uses read-only lookups and `READ_COMMITTED` writes. JPA entities map domain state separately and reuse managed entities for updates.
 

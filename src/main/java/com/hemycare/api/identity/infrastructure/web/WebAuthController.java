@@ -1,14 +1,17 @@
 package com.hemycare.api.identity.infrastructure.web;
 
 import com.hemycare.api.identity.application.exception.AuthenticationRejectedException;
-import com.hemycare.api.identity.application.port.in.AuthenticationUseCases;
-import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.Credentials;
-import com.hemycare.api.identity.application.port.in.AuthenticationUseCases.CurrentIdentity;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.CurrentIdentity;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.IssuedTokens;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.LoginCommand;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.LoginResult;
+import com.hemycare.api.identity.application.port.in.AuthenticationInputPort;
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.Profile;
 import com.hemycare.api.identity.domain.Role;
-import com.hemycare.api.identity.infrastructure.security.WebAuthentication;
-import com.hemycare.api.identity.infrastructure.security.WebAuthentication.AuthenticatedUser;
+import com.hemycare.api.identity.domain.SessionClient;
+import com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.AuthenticatedUser;
+import com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -31,17 +34,18 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
-import static com.hemycare.api.identity.infrastructure.security.WebAuthentication.WEB_AUTH_PATH;
+import static com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.WEB_AUTH_PATH;
 
 @RestController
 class WebAuthController {
-    private final AuthenticationUseCases authentication;
-    private final WebAuthentication web;
+    private final AuthenticationInputPort authentication;
+    private final WebAuthenticationAdapter webAuthentication;
     private final CsrfTokenRepository csrfTokens;
 
-    WebAuthController(AuthenticationUseCases authentication, WebAuthentication web, CsrfTokenRepository csrfTokens) {
+    WebAuthController(AuthenticationInputPort authentication,
+                                WebAuthenticationAdapter webAuthentication, CsrfTokenRepository csrfTokens) {
         this.authentication = authentication;
-        this.web = web;
+        this.webAuthentication = webAuthentication;
         this.csrfTokens = csrfTokens;
     }
 
@@ -52,29 +56,30 @@ class WebAuthController {
         if (validation.hasErrors()) {
             return ResponseEntity.badRequest().body(AuthProblem.INVALID_REQUEST.body());
         }
-        var client = WebSessionClient.from(request.getHeader("User-Agent"));
-        var result = authentication.login(new Credentials(body.email(), body.password()), client);
+        SessionClient client = WebSessionClientMapper.fromUserAgent(request.getHeader("User-Agent"));
+        LoginResult result = authentication.login(new LoginCommand(body.email(), body.password()), client);
         csrfTokens.saveToken(null, request, response);
-        web.issueCookies(response, result.tokens());
+        webAuthentication.issueCookies(response, result.tokens());
         return ResponseEntity.ok(IdentityResponse.from(result.identity()));
     }
 
     @PostMapping(WEB_AUTH_PATH + "/refresh")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void refresh(HttpServletRequest request, HttpServletResponse response) {
-        var tokens = authentication.refresh(web.refreshToken(request), ClientType.WEB)
+        IssuedTokens tokens = authentication.refresh(webAuthentication.refreshToken(request), ClientType.WEB)
                 .orElseThrow(AuthenticationRejectedException::new);
-        web.issueCookies(response, tokens);
+        webAuthentication.issueCookies(response, tokens);
     }
 
     @PostMapping(WEB_AUTH_PATH + "/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void logout(HttpServletRequest request, HttpServletResponse response) {
-        if (!web.hasAmbiguousLogoutIdentity(request)) {
-            authentication.logout(web.logoutIdentity(request), web.refreshToken(request), ClientType.WEB);
+        if (!webAuthentication.hasAmbiguousLogoutIdentity(request)) {
+            authentication.logout(webAuthentication.logoutIdentity(request),
+                    webAuthentication.refreshToken(request), ClientType.WEB);
         }
         csrfTokens.saveToken(null, request, response);
-        web.clearCookies(response);
+        webAuthentication.clearCookies(response);
     }
 
     @GetMapping(WEB_AUTH_PATH + "/csrf")
