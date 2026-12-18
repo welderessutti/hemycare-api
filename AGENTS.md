@@ -193,6 +193,9 @@ data. Do not change foreign-key deletion behavior without approval.
 
 ### Session Management
 
+- Allow one non-revoked session per user and client type. After credential validation, lock the user, then matching
+  non-revoked sessions. Revoke them as `EXPIRED` at or past expiry or `NEW_LOGIN` otherwise. Flush before inserting
+  the replacement in the same transaction. Preserve revocation history.
 - Each login creates a session at version zero. The flow determines `WEB` or `NATIVE_APP`. Device metadata is
   informational only. Never persist raw User-Agent strings.
 - Verify refresh JWTs before lookup. Under `PESSIMISTIC_WRITE`, check expiry, client, enabled user and session state.

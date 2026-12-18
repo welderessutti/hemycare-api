@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -57,12 +58,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -180,6 +183,7 @@ class WebAuthenticationIntegrationTests {
     @Test
     void rejectsIncorrectUnknownAndDisabledCredentialsWithoutDisclosingAccountState() throws Exception {
         UserFixture enabled = user("USER", true, false);
+        UUID existing = sessionId(login(enabled));
         UserFixture disabled = user("USER", false, false);
         var csrf = acquireCsrf();
 
@@ -211,7 +215,8 @@ class WebAuthenticationIntegrationTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         assertThat(jdbc.queryForObject("select count(*) from auth_session where user_id in (?, ?)",
-                Integer.class, enabled.id(), disabled.id())).isZero();
+                Integer.class, enabled.id(), disabled.id())).isOne();
+        assertThat(revokedAt(existing)).isNull();
     }
 
     @Test
@@ -328,7 +333,7 @@ class WebAuthenticationIntegrationTests {
         var fixture = user("USER", true, false);
         var csrf = acquireCsrf();
         var first = login(fixture);
-        var second = login(fixture);
+        var second = login(user("USER", true, false));
         for (var cookies : List.of(first, second)) {
             var rotated = extractCookies(mvc.perform(refreshRequest(csrf, cookies.refresh()))
                     .andExpect(status().isNoContent()).andReturn());
@@ -393,7 +398,7 @@ class WebAuthenticationIntegrationTests {
     void commitsReuseRevocationAndPreservesOtherSessions() throws Exception {
         UserFixture user = user("USER", true, false);
         WebCookies first = login(user);
-        WebCookies second = login(user);
+        WebCookies second = login(user("USER", true, false));
         var csrf = acquireCsrf();
         clock.set(START.plusSeconds(1));
         WebCookies rotated = extractCookies(mvc.perform(refreshRequest(csrf, first.refresh()))
@@ -465,6 +470,113 @@ class WebAuthenticationIntegrationTests {
         assertThat(revokedAt(session)).isNull();
         assertThat(version(session)).isZero();
         assertThat(activeExpiry(session)).isEqualTo(clock.instant());
+    }
+
+    @Test
+    void replacesOnlyTheMatchingClientAndInvalidatesBothTokens() throws Exception {
+        var fixture = user("USER", true, false);
+        var other = login(user("USER", true, false));
+        var first = login(fixture);
+        UUID original = sessionId(first);
+        var credentials = new Credentials(fixture.email(), PASSWORD);
+        var client = new SessionClient(ClientType.NATIVE_APP, DeviceType.MOBILE, null, null);
+        var mobile = authentication.login(credentials, client).tokens();
+        assertThat(revokedAt(original)).isNull();
+
+        clock.set(START.plusSeconds(1));
+        var replacement = login(fixture);
+        UUID current = sessionId(replacement);
+        assertThat(current).isNotEqualTo(original);
+        assertThat(version(current)).isZero();
+        assertThat(reason(original)).isEqualTo("NEW_LOGIN");
+        mvc.perform(get(ME).secure(true).cookie(first.access())).andExpect(status().isUnauthorized());
+        mvc.perform(refreshRequest(acquireCsrf(), first.refresh())).andExpect(status().isUnauthorized());
+        mvc.perform(get(ME).secure(true).cookie(other.access())).andExpect(status().isOk());
+        assertThat(authentication.refresh(mobile.refreshToken(), ClientType.NATIVE_APP)).isPresent();
+
+        authentication.login(credentials, client);
+        assertThat(authentication.refresh(mobile.refreshToken(), ClientType.NATIVE_APP)).isEmpty();
+        mvc.perform(get(ME).secure(true).cookie(replacement.access())).andExpect(status().isOk());
+
+        clock.set(activeExpiry(current));
+        login(fixture);
+        assertThat(reason(current)).isEqualTo("EXPIRED");
+        assertThat(revokedAt(current)).isEqualTo(clock.instant());
+        assertThat(reason(original)).isEqualTo("NEW_LOGIN");
+        assertThat(revokedAt(original)).isEqualTo(START.plusSeconds(1));
+    }
+
+    @Test
+    void databaseRejectsDuplicateNonRevokedSessionsEvenAfterExpiry() throws Exception {
+        UUID original = sessionId(login(user("USER", true, false)));
+        clock.set(activeExpiry(original));
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into auth_session (user_id, client_type, device_type, created_at, expires_at)
+                select user_id, client_type, device_type, ?, ? from auth_session where id = ?
+                """, Timestamp.from(clock.instant()), Timestamp.from(clock.instant().plusSeconds(60)), original))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uq_auth_session_user_client");
+    }
+
+    @Test
+    void rollsBackReplacementAndRestoresTheOriginalSession() throws Exception {
+        var fixture = user("USER", true, false);
+        var first = login(fixture);
+        UUID original = sessionId(first);
+        assertThatIllegalStateException().isThrownBy(() ->
+                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    loginWeb(fixture);
+                    assertThat(reason(original)).isEqualTo("NEW_LOGIN");
+                    throw new IllegalStateException("Force rollback after replacement");
+                }));
+        assertThat(revokedAt(original)).isNull();
+        assertThat(jdbc.queryForObject("select count(*) from auth_session where user_id = ?",
+                Integer.class, fixture.id())).isOne();
+        assertThat(authentication.refresh(first.refresh().getValue(), ClientType.WEB)).isPresent();
+    }
+
+    @Test
+    void serializesConcurrentFirstLogins() throws Exception {
+        var fixture = user("USER", true, false);
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<UUID> attempt = () -> {
+                start.await(5, TimeUnit.SECONDS);
+                return UUID.fromString(jwtDecoder.decode(loginWeb(fixture).accessToken()).getClaimAsString("sid"));
+            };
+            var first = executor.submit(attempt);
+            var second = executor.submit(attempt);
+            UUID a = first.get(20, TimeUnit.SECONDS);
+            UUID b = second.get(20, TimeUnit.SECONDS);
+            assertThat(a).isNotEqualTo(b);
+            assertThat(new String[]{reason(a), reason(b)}).containsExactlyInAnyOrder("NEW_LOGIN", null);
+        }
+    }
+
+    @Test
+    void concurrentRefreshCannotRestoreAReplacedSession() throws Exception {
+        var fixture = user("USER", true, false);
+        var first = login(fixture);
+        UUID original = sessionId(first);
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var rotation = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return authentication.refresh(first.refresh().getValue(), ClientType.WEB);
+            });
+            start.await(5, TimeUnit.SECONDS);
+            var replacement = loginWeb(fixture);
+            var rotated = rotation.get(20, TimeUnit.SECONDS);
+            assertThat(version(original)).isEqualTo(rotated.isPresent() ? 1L : 0L);
+            assertThat(reason(original)).isEqualTo("NEW_LOGIN");
+            rotated.ifPresent(tokens -> assertThat(authentication.refresh(tokens.refreshToken(), ClientType.WEB)).isEmpty());
+            assertThat(authentication.refresh(replacement.refreshToken(), ClientType.WEB)).isPresent();
+        }
+    }
+
+    private AuthenticationUseCases.IssuedTokens loginWeb(UserFixture fixture) {
+        return authentication.login(new Credentials(fixture.email(), PASSWORD),
+                new SessionClient(ClientType.WEB, DeviceType.DESKTOP, null, null)).tokens();
     }
 
     @Test

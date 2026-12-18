@@ -45,8 +45,21 @@ public final class AuthenticationService implements AuthenticationUseCases {
             throw new AuthenticationRejectedException();
         }
 
-        User authenticatedUser = user.filter(User::enabled).orElseThrow(AuthenticationRejectedException::new);
+        User verified = user.filter(User::enabled).orElseThrow(AuthenticationRejectedException::new);
+        User authenticatedUser = accounts.lockForLogin(verified.id())
+                .filter(User::enabled)
+                .filter(current -> current.email().equals(verified.email())
+                        && current.passwordHash().equals(verified.passwordHash()))
+                .orElseThrow(AuthenticationRejectedException::new);
+
+        var previousSessions = sessions.lockNonRevoked(authenticatedUser.id(), client.clientType());
         Instant now = now();
+        for (AuthSession previous : previousSessions) {
+            previous.revoke(now, now.isBefore(previous.expiresAt())
+                    ? RevocationReason.NEW_LOGIN : RevocationReason.EXPIRED);
+            sessions.update(previous);
+        }
+
         AuthSession session = sessions.insert(AuthSession.start(authenticatedUser.id(), client, now, policy));
         var tokens = issueTokens(session, authenticatedUser.role(), now);
         return new LoginResult(identityOf(authenticatedUser), tokens);

@@ -72,7 +72,7 @@ CREATE TABLE auth_session
         CHECK ((revoked_at IS NULL AND revocation_reason IS NULL)
                OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL
                    AND revoked_at >= COALESCE(last_refreshed_at, created_at)
-                   AND revocation_reason IN ('LOGOUT', 'REFRESH_TOKEN_REUSE')))
+                   AND revocation_reason IN ('LOGOUT', 'REFRESH_TOKEN_REUSE', 'NEW_LOGIN', 'EXPIRED')))
 );
 
 -- ============================================================
@@ -260,6 +260,10 @@ CREATE INDEX idx_exam_schema_definition_definition_id
     ON exam_schema_definition (definition_id);
 
 -- Authentication sessions belonging to a user.
+CREATE UNIQUE INDEX uq_auth_session_user_client
+    ON auth_session (user_id, client_type)
+    WHERE revoked_at IS NULL;
+
 CREATE INDEX idx_auth_session_user
     ON auth_session (user_id);
 

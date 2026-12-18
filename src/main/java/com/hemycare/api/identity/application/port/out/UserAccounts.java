@@ -11,6 +11,8 @@ import java.util.UUID;
 public interface UserAccounts {
     Optional<User> findByEmail(String normalizedEmail);
 
+    Optional<User> lockForLogin(UUID userId);
+
     Optional<User> findById(UUID userId);
 
     Optional<Role> findEnabledRole(UUID userId);
