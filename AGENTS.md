@@ -121,6 +121,10 @@ version. Introduce module events only when justified; do not create custom regis
 
 ### JPA and Domain Separation
 
+- Use Spring Data JPA and Hibernate as the standard persistence approach, with native queries when needed for
+  database-specific operations. Obtain explicit approval before introducing alternative persistence technologies
+  or architectural approaches.
+
 - Keep separate domain and JPA models. Access persistence through output ports; never expose JPA entities through ports
   or
   public module APIs. Keep ORM lifecycle and fetch strategies outside the core.
@@ -137,7 +141,7 @@ PostgreSQL generates independent business entity primary keys using native `UUID
 `java.util.UUID`.
 
 - Independent keys: `app_user`, `exam_type`, `exam_schema`, `exam_definition`, `exam_record`, `exam_result`,
-  `auth_session`.
+  `auth_session`, `email_verification`.
 - Shared key: `profile.user_id` references `app_user.id`. Composite key: `exam_schema_definition` uses
   `(schema_id, definition_id)`.
 - Do not generate database-managed IDs in Java or Hibernate or supply explicit IDs for new independent entities without
@@ -176,7 +180,8 @@ or activation attributes. Do not introduce competing locking mechanisms without 
 
 Do not use `ON DELETE CASCADE` for initial account deletion. Application coordinates authorized deletion of user-owned
 data,
-including authentication sessions, in referential order within an appropriate transaction, preserving shared catalog
+including authentication sessions and email verifications, in referential order within an appropriate transaction,
+preserving shared catalog
 data. Do not change foreign-key deletion behavior without approval.
 
 ## REST API, Validation, and Errors
@@ -215,6 +220,22 @@ data. Do not change foreign-key deletion behavior without approval.
   secret
   configuration. Enforce role-based authorization and ownership on the backend; never trust frontend guards or request
   IDs.
+
+### Registration and Email Verification
+
+- Shared JSON POSTs under `/api/auth/register` use `/request-code` (202), `/verify-email` (200) and the base path
+  (201). Exempt only these POSTs from CSRF. Ignore authentication cookies and Bearer tokens on them.
+- Serialize verification changes by normalized email before reading mutable state. Check `app_user` on every request
+  and completion. Existing accounts receive the same 202, with informational mail only for enabled users.
+- Use six-digit SecureRandom strings, HMAC-SHA256 with independent Base64-encoded 32-byte `HEMYCARE_OTP_SECRET`,
+  10-minute expiry, five committed failures, 60-second spacing and five issues per rolling hour per email.
+  Send mail after commit only, without durable events or retries.
+- Resends replace only pending codes. Successful verification replaces the purpose-specific authorization with a
+  single-use 15-minute opaque token (32 random bytes, unpadded Base64url, SHA-256 digest only). Retain verification
+  records until 24 hours after expiration, invalidation or consumption.
+- Resolve immutable email from the authorization. Atomically consume it, link the enabled USER and create the
+  mandatory Profile. Never auto-login. Apply the reusable 15–72 character policy and local blocklist to new
+  passwords only. Reserve PASSWORD_RESET for existing users.
 
 ### Session Management
 

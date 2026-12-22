@@ -69,7 +69,7 @@ public record AuthenticationProperties(String accessSigningSecret, String passwo
         }
     }
 
-    private static byte[] decodeSecret(String encoded, String name) {
+    static byte[] decodeSecret(String encoded, String name) {
         try {
             return Base64.getDecoder().decode(encoded);
         } catch (IllegalArgumentException ex) {

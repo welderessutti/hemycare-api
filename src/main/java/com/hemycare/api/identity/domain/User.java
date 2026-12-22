@@ -18,6 +18,17 @@ public final class User {
         this.enabled = enabled;
     }
 
+    public User(String email, String passwordHash) {
+        if (email.isBlank() || email.length() > 254 || passwordHash.isBlank()) {
+            throw new IllegalArgumentException("Invalid new user credentials");
+        }
+        this.id = null;
+        this.email = email;
+        this.passwordHash = passwordHash;
+        this.role = Role.USER;
+        this.enabled = true;
+    }
+
     public UUID id() {
         return id;
     }

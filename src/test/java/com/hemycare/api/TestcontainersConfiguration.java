@@ -17,7 +17,9 @@ class TestcontainersConfiguration {
         String accessSigningSecret = randomSecret(64);
         String refreshSigningSecret = randomSecret(32);
         String pepper = randomSecret(32);
+        String otpSecret = randomSecret(32);
         return registry -> {
+            registry.add("hemycare.registration.otp-secret", () -> otpSecret);
             registry.add("hemycare.auth.access-signing-secret", () -> accessSigningSecret);
             registry.add("hemycare.auth.refresh-signing-secret", () -> refreshSigningSecret);
             registry.add("hemycare.auth.password-pepper", () -> pepper);

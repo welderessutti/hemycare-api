@@ -77,7 +77,13 @@ class WebSecurityConfiguration {
                                             AuthenticationManager jwtAuthenticationManager) throws Exception {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
         PathPatternRequestMatcher api = paths.matcher("/api/**");
-        OrRequestMatcher publicWebAuth = new OrRequestMatcher(
+        OrRequestMatcher registration = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/auth/register/request-code"),
+                paths.matcher(HttpMethod.POST, "/api/auth/register/verify-email"),
+                paths.matcher(HttpMethod.POST, "/api/auth/register")
+        );
+        OrRequestMatcher publicAuth = new OrRequestMatcher(
+                registration,
                 paths.matcher(HttpMethod.GET, WEB_AUTH_PATH + "/csrf"),
                 paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/login"),
                 paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/refresh"),
@@ -86,7 +92,7 @@ class WebSecurityConfiguration {
         SecurityProblemHandler problems = new SecurityProblemHandler();
         BearerTokenAuthenticationConverter converter = new BearerTokenAuthenticationConverter();
         converter.setBearerTokenResolver(request ->
-                publicWebAuth.matches(request) ? null : webAuthentication.resolveAccessToken(request));
+                publicAuth.matches(request) ? null : webAuthentication.resolveAccessToken(request));
         BearerTokenAuthenticationFilter jwtFilter = new BearerTokenAuthenticationFilter(jwtAuthenticationManager, converter);
         jwtFilter.setAuthenticationEntryPoint(problems);
 
@@ -95,13 +101,13 @@ class WebSecurityConfiguration {
                 .addFilter(corsFilter(properties, problems))
                 .addFilter(jwtFilter)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens))
+                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).ignoringRequestMatchers(registration))
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(problems).accessDeniedHandler(problems))
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(request -> properties.secureCookies() && !request.isSecure()
                                 && api.matches(request)).denyAll()
-                        .requestMatchers(publicWebAuth, EndpointRequest.to(HealthEndpoint.class)).permitAll()
+                        .requestMatchers(publicAuth, EndpointRequest.to(HealthEndpoint.class)).permitAll()
                         .requestMatchers(EndpointRequest.toAnyEndpoint()).hasRole("ADMIN")
                         .anyRequest().hasAnyRole("USER", "ADMIN"))
                 .formLogin(AbstractHttpConfigurer::disable)

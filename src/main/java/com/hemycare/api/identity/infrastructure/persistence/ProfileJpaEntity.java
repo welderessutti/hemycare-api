@@ -24,6 +24,12 @@ class ProfileJpaEntity {
     protected ProfileJpaEntity() {
     }
 
+    ProfileJpaEntity(Profile profile) {
+        userId = profile.userId();
+        fullName = profile.fullName();
+        birthDate = profile.birthDate();
+    }
+
     Profile toDomain() {
         return new Profile(userId, fullName, birthDate);
     }

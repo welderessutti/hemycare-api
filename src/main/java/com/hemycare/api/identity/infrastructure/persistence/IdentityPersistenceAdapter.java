@@ -1,6 +1,7 @@
 package com.hemycare.api.identity.infrastructure.persistence;
 
 import com.hemycare.api.identity.application.port.out.AuthSessionOutputPort;
+import com.hemycare.api.identity.application.port.out.RegistrationOutputPort;
 import com.hemycare.api.identity.application.port.out.UserAccountOutputPort;
 import com.hemycare.api.identity.domain.AuthSession;
 import com.hemycare.api.identity.domain.ClientType;
@@ -16,7 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-class IdentityPersistenceAdapter implements UserAccountOutputPort, AuthSessionOutputPort {
+class IdentityPersistenceAdapter implements UserAccountOutputPort, AuthSessionOutputPort, RegistrationOutputPort {
     private final UserJpaRepository users;
     private final AuthSessionJpaRepository sessions;
     private final EntityManager entityManager;
@@ -25,6 +26,16 @@ class IdentityPersistenceAdapter implements UserAccountOutputPort, AuthSessionOu
         this.users = users;
         this.sessions = sessions;
         this.entityManager = entityManager;
+    }
+
+    @Override
+    public UUID insertUser(User user) {
+        return users.saveAndFlush(new UserJpaEntity(user)).toDomain().id();
+    }
+
+    @Override
+    public void insertProfile(Profile profile) {
+        entityManager.persist(new ProfileJpaEntity(profile));
     }
 
     @Override

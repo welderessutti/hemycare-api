@@ -19,7 +19,7 @@ class UserJpaEntity {
     @DatabaseGeneratedId
     private UUID id;
 
-    @Column(nullable = false, length = 254)
+    @Column(nullable = false, length = 254, updatable = false)
     private String email;
 
     @Column(nullable = false, length = 255)
@@ -39,6 +39,13 @@ class UserJpaEntity {
     private Instant updatedAt;
 
     protected UserJpaEntity() {
+    }
+
+    UserJpaEntity(User user) {
+        email = user.email();
+        passwordHash = user.passwordHash();
+        role = user.role();
+        enabled = user.enabled();
     }
 
     User toDomain() {

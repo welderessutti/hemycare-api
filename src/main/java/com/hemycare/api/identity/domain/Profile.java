@@ -13,7 +13,7 @@ public final class Profile {
         this.userId = Objects.requireNonNull(userId);
         this.fullName = Objects.requireNonNull(fullName);
         this.birthDate = Objects.requireNonNull(birthDate);
-        if (fullName.codePointCount(0, fullName.length()) > 150) {
+        if (fullName.isBlank() || fullName.codePointCount(0, fullName.length()) > 150) {
             throw new IllegalArgumentException("Invalid profile name");
         }
     }

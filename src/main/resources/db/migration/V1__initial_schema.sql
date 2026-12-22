@@ -17,7 +17,7 @@ CREATE TABLE app_user
     email         VARCHAR(254) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     role          VARCHAR(20)  NOT NULL DEFAULT 'USER',
-    enabled       BOOLEAN      NOT NULL DEFAULT FALSE,
+    enabled       BOOLEAN      NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -37,6 +37,50 @@ CREATE TABLE profile
     CONSTRAINT fk_profile_user FOREIGN KEY (user_id)
         REFERENCES app_user (id)
 );
+
+CREATE TABLE email_verification
+(
+    id                        UUID PRIMARY KEY      DEFAULT uuidv7(),
+    email                     VARCHAR(254) NOT NULL,
+    user_id                   UUID REFERENCES app_user (id),
+    purpose                   VARCHAR(30)  NOT NULL,
+    otp_hash                  BYTEA        NOT NULL,
+    otp_failed_attempts       SMALLINT     NOT NULL DEFAULT 0,
+    otp_expires_at            TIMESTAMPTZ  NOT NULL,
+    otp_verified_at           TIMESTAMPTZ,
+    authorization_hash        BYTEA,
+    authorization_expires_at  TIMESTAMPTZ,
+    authorization_consumed_at TIMESTAMPTZ,
+    invalidated_at            TIMESTAMPTZ,
+    created_at                TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT ck_verification_email CHECK (email = LOWER(email) AND btrim(email) <> ''),
+    CONSTRAINT ck_verification_owner CHECK (
+        (purpose = 'PASSWORD_RESET' AND user_id IS NOT NULL)
+        OR (purpose = 'REGISTRATION' AND (user_id IS NULL) = (authorization_consumed_at IS NULL))),
+    CONSTRAINT ck_verification_otp CHECK (
+        octet_length(otp_hash) = 32 AND otp_expires_at > created_at
+        AND otp_failed_attempts BETWEEN 0 AND 5
+        AND (otp_failed_attempts < 5 OR (invalidated_at IS NOT NULL AND otp_verified_at IS NULL))),
+    CONSTRAINT ck_verification_authorization CHECK (
+        (otp_verified_at IS NULL AND authorization_hash IS NULL AND authorization_expires_at IS NULL)
+        OR (otp_verified_at IS NOT NULL AND otp_verified_at >= created_at AND otp_verified_at < otp_expires_at
+            AND authorization_hash IS NOT NULL AND octet_length(authorization_hash) = 32
+            AND authorization_expires_at IS NOT NULL AND authorization_expires_at > otp_verified_at)),
+    CONSTRAINT ck_verification_consumption CHECK (
+        authorization_consumed_at IS NULL OR (otp_verified_at IS NOT NULL AND invalidated_at IS NULL
+            AND authorization_consumed_at >= otp_verified_at AND authorization_consumed_at < authorization_expires_at)),
+    CONSTRAINT ck_verification_invalidation CHECK (invalidated_at >= COALESCE(otp_verified_at, created_at))
+);
+
+CREATE INDEX ix_verification_email_created ON email_verification (email, created_at DESC);
+CREATE INDEX ix_verification_user ON email_verification (user_id) WHERE user_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_verification_authorization ON email_verification (authorization_hash)
+    WHERE authorization_hash IS NOT NULL;
+CREATE UNIQUE INDEX uq_verification_pending ON email_verification (email, purpose)
+    WHERE otp_verified_at IS NULL AND invalidated_at IS NULL;
+CREATE UNIQUE INDEX uq_verification_authorized ON email_verification (email, purpose)
+    WHERE otp_verified_at IS NOT NULL AND authorization_consumed_at IS NULL AND invalidated_at IS NULL;
 
 -- ============================================================
 -- 2. AUTHENTICATION SESSIONS
