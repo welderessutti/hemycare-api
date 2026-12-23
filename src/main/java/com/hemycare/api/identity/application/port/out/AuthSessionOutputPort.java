@@ -14,5 +14,7 @@ public interface AuthSessionOutputPort {
 
     List<AuthSession> lockNonRevokedSessions(UUID userId, ClientType clientType);
 
+    List<AuthSession> lockNonRevokedSessions(UUID userId);
+
     Optional<AuthSession> lockById(UUID sessionId);
 }

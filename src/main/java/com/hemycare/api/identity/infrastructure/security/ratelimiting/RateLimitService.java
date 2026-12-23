@@ -12,7 +12,7 @@ import java.util.OptionalLong;
 
 public final class RateLimitService {
     public enum Policy {
-        LOGIN_IP, LOGIN_ACCOUNT, REGISTRATION_IP, REFRESH_IP, AUTHENTICATED_USER
+        LOGIN_IP, LOGIN_ACCOUNT, REGISTRATION_IP, REFRESH_IP, PASSWORD_RESET_IP, AUTHENTICATED_USER
     }
 
     private record BucketKey(Policy policy, String identifier) {
@@ -55,6 +55,7 @@ public final class RateLimitService {
             case LOGIN_ACCOUNT -> rateLimitProperties.loginAccount();
             case REGISTRATION_IP -> rateLimitProperties.registrationIp();
             case REFRESH_IP -> rateLimitProperties.refreshIp();
+            case PASSWORD_RESET_IP -> rateLimitProperties.passwordResetIp();
             case AUTHENTICATED_USER -> rateLimitProperties.authenticatedUser();
         };
         return Bucket.builder()

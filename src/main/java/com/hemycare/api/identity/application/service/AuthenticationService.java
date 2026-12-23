@@ -51,7 +51,7 @@ public final class AuthenticationService implements AuthenticationInputPort {
         }
 
         User verifiedUser = user.filter(User::enabled).orElseThrow(AuthenticationRejectedException::new);
-        User authenticatedUser = accounts.lockForLogin(verifiedUser.id())
+        User authenticatedUser = accounts.lockUser(verifiedUser.id())
                 .filter(User::enabled)
                 .filter(current -> current.email().equals(verifiedUser.email())
                         && current.passwordHash().equals(verifiedUser.passwordHash()))

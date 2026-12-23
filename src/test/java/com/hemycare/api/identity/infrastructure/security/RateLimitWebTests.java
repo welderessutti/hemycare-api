@@ -5,6 +5,8 @@ import com.hemycare.api.identity.application.port.in.AuthenticationInputPort;
 import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.AccessIdentity;
 import com.hemycare.api.identity.application.port.in.AuthenticationInputPort.CurrentIdentity;
 import com.hemycare.api.identity.application.port.in.RegistrationInputPort;
+import com.hemycare.api.identity.application.port.in.PasswordResetInputPort;
+import com.hemycare.api.identity.application.port.in.PasswordResetInputPort.PasswordResetCommand;
 import com.hemycare.api.identity.domain.ClientType;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
@@ -33,6 +35,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -70,11 +73,87 @@ class RateLimitWebTests {
     private RegistrationInputPort registrationInputPort;
 
     @MockitoBean
+    private PasswordResetInputPort passwordResetInputPort;
+
+    @MockitoBean
     private JwtDecoder jwtDecoder;
 
     @Autowired
     RateLimitWebTests(MockMvc mockMvc) {
         this.mockMvc = mockMvc;
+    }
+
+    @Test
+    void returnsResetAuthorizationAndCompletesWithoutAuthenticationCookies() throws Exception {
+        String email = "reset-success@example.org";
+        String authorizationToken = "A".repeat(43);
+        String password = "a bright morning by the lake!";
+        when(passwordResetInputPort.verifyEmail(email, "012345")).thenReturn(Optional.of(authorizationToken));
+        when(passwordResetInputPort.resetPassword(new PasswordResetCommand(authorizationToken, password))).thenReturn(true);
+        mockMvc.perform(post("/api/auth/reset-password/verify-email").secure(true)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("email", email, "otp", "012345")))
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .cookie(new Cookie("hemycare_access", "expired"))
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.72");
+                            return request;
+                        }))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.authorizationToken").value(authorizationToken))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        mockMvc.perform(post("/api/auth/reset-password").secure(true)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("authorizationToken", authorizationToken,
+                                "password", password)))
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.72");
+                            return request;
+                        }))
+                .andExpect(status().isNoContent()).andExpect(content().string(""))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void sharesPasswordResetLimitWithoutRequiringAuthentication() throws Exception {
+        String email = "reset@example.org";
+        for (int attempt = 0; attempt < 8; attempt++) {
+            mockMvc.perform(post("/api/auth/reset-password/request-code").secure(true)
+                            .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(
+                                    Map.of("email", email)))
+                            .cookie(new Cookie("hemycare_access", "expired"))
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer invalid")
+                            .with(request -> {
+                                request.setRemoteAddr("192.0.2.71");
+                                return request;
+                            }))
+                    .andExpect(status().isAccepted()).andExpect(content().string(""));
+        }
+        mockMvc.perform(post("/api/auth/reset-password/verify-email").secure(true)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"reset@example.org\",\"otp\":\"123456\"}")
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.71");
+                            return request;
+                        }))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/reset-password").secure(true)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}")
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.71");
+                            return request;
+                        }))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/reset-password/request-code").secure(true)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}")
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.71");
+                            return request;
+                        }))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "6"));
+        verify(passwordResetInputPort, times(8)).requestCode(email);
     }
 
     @Test

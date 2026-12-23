@@ -24,7 +24,7 @@ class EmailVerificationTests {
     @Test
     void acceptsTheLastAttemptOnlyBeforeExpiry() {
         byte[] hash = new byte[32];
-        PendingOtp pendingOtp = new PendingOtp(UUID.randomUUID(), hash, 4, NOW);
+        PendingOtp pendingOtp = new PendingOtp(UUID.randomUUID(), null, hash, 4, NOW);
         assertThat(pendingOtp.verify(hash, NOW)).isEqualTo(Outcome.EXPIRED);
         assertThat(pendingOtp.verify(hash, NOW.minusSeconds(1))).isEqualTo(Outcome.VERIFIED);
         assertThat(pendingOtp.verify(new byte[]{1}, NOW.minusSeconds(1))).isEqualTo(Outcome.EXHAUSTED);

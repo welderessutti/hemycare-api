@@ -48,6 +48,11 @@ class UserJpaEntity {
         enabled = user.enabled();
     }
 
+    void updatePassword(User user, Instant updatedAt) {
+        passwordHash = user.passwordHash();
+        this.updatedAt = updatedAt;
+    }
+
     User toDomain() {
         return new User(id, email, passwordHash, role, enabled);
     }

@@ -11,7 +11,9 @@ import java.util.UUID;
 public interface UserAccountOutputPort {
     Optional<User> findByEmail(String normalizedEmail);
 
-    Optional<User> lockForLogin(UUID userId);
+    Optional<User> lockUser(UUID userId);
+
+    void updatePassword(User user, Instant updatedAt);
 
     Optional<User> findById(UUID userId);
 

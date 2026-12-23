@@ -37,7 +37,7 @@ class AuthenticationServiceTests {
         AuthSession expired = previousSession(now);
         AuthSession active = previousSession(now.plusSeconds(1));
         when(accounts.findByEmail(user.email())).thenReturn(Optional.of(user));
-        when(accounts.lockForLogin(user.id())).thenReturn(Optional.of(user));
+        when(accounts.lockUser(user.id())).thenReturn(Optional.of(user));
         when(sessions.lockNonRevokedSessions(user.id(), client.clientType())).thenReturn(List.of(expired, active));
         when(clock.instant()).thenReturn(now);
         when(sessions.insert(any())).thenAnswer(call -> call.getArgument(0));
@@ -45,7 +45,7 @@ class AuthenticationServiceTests {
         service.login(credentials, client);
 
         InOrder order = inOrder(accounts, sessions, clock);
-        order.verify(accounts).lockForLogin(user.id());
+        order.verify(accounts).lockUser(user.id());
         order.verify(sessions).lockNonRevokedSessions(user.id(), client.clientType());
         order.verify(clock).instant();
         order.verify(sessions).update(expired);
@@ -59,7 +59,7 @@ class AuthenticationServiceTests {
     void rejectsAccountDisabledDuringVerificationBeforeTouchingSessions() {
         when(accounts.findByEmail(user.email())).thenReturn(Optional.of(user));
         User disabled = new User(user.id(), user.email(), user.passwordHash(), user.role(), false);
-        when(accounts.lockForLogin(user.id())).thenReturn(Optional.of(disabled));
+        when(accounts.lockUser(user.id())).thenReturn(Optional.of(disabled));
 
         assertThatThrownBy(() -> service.login(credentials, client)).isInstanceOf(AuthenticationRejectedException.class);
         verifyNoInteractions(sessions);

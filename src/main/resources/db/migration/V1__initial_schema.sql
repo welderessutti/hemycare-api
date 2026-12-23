@@ -116,7 +116,7 @@ CREATE TABLE auth_session
         CHECK ((revoked_at IS NULL AND revocation_reason IS NULL)
             OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL
                 AND revoked_at >= COALESCE(last_refreshed_at, created_at)
-                AND revocation_reason IN ('LOGOUT', 'REFRESH_TOKEN_REUSE', 'NEW_LOGIN', 'EXPIRED')))
+                AND revocation_reason IN ('LOGOUT', 'REFRESH_TOKEN_REUSE', 'NEW_LOGIN', 'EXPIRED', 'PASSWORD_RESET')))
 );
 
 -- ============================================================

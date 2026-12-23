@@ -85,10 +85,16 @@ class WebSecurityConfiguration {
                 paths.matcher(HttpMethod.POST, "/api/auth/register/verify-email"),
                 paths.matcher(HttpMethod.POST, "/api/auth/register")
         );
+        OrRequestMatcher passwordReset = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/auth/reset-password/request-code"),
+                paths.matcher(HttpMethod.POST, "/api/auth/reset-password/verify-email"),
+                paths.matcher(HttpMethod.POST, "/api/auth/reset-password")
+        );
         PathPatternRequestMatcher login = paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/login");
         PathPatternRequestMatcher refresh = paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/refresh");
         OrRequestMatcher publicAuth = new OrRequestMatcher(
                 registration,
+                passwordReset,
                 paths.matcher(HttpMethod.GET, WEB_AUTH_PATH + "/csrf"),
                 login,
                 refresh,
@@ -105,12 +111,12 @@ class WebSecurityConfiguration {
         return http
                 .addFilter(corsFilter(properties, problems))
                 .addFilter(jwtFilter)
-                .addFilterAfter(new IpRateLimitFilter(rateLimitService, problems, login, registration, refresh),
+                .addFilterAfter(new IpRateLimitFilter(rateLimitService, problems, login, registration, refresh, passwordReset),
                         AuthorizationFilter.class)
                 .addFilterAfter(new AuthenticatedUserRateLimitFilter(rateLimitService, problems, api, publicAuth),
                         IpRateLimitFilter.class)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).ignoringRequestMatchers(registration))
+                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).ignoringRequestMatchers(registration, passwordReset))
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(problems).accessDeniedHandler(problems))
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()

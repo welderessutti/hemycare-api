@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService.Policy.AUTHENTICATED_USER;
 import static com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService.Policy.LOGIN_ACCOUNT;
 import static com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService.Policy.LOGIN_IP;
+import static com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService.Policy.PASSWORD_RESET_IP;
 import static com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService.Policy.REFRESH_IP;
 import static com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService.Policy.REGISTRATION_IP;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,6 +36,7 @@ class RateLimitServiceTests {
         assertExhausted(LOGIN_ACCOUNT, 5, 60);
         assertExhausted(REGISTRATION_IP, 15, 4);
         assertExhausted(REFRESH_IP, 20, 3);
+        assertExhausted(PASSWORD_RESET_IP, 10, 6);
         assertExhausted(AUTHENTICATED_USER, 30, 1);
 
         timeMeter.advance(Duration.ofMillis(499));
@@ -118,7 +120,7 @@ class RateLimitServiceTests {
         assertThatThrownBy(() -> new Policy(1, 0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> properties(0)).isInstanceOf(IllegalArgumentException.class);
         Policy policy = new Policy(1, 1);
-        assertThatThrownBy(() -> new RateLimitProperties(1, Duration.ZERO, policy, policy, policy, policy, policy))
+        assertThatThrownBy(() -> new RateLimitProperties(1, Duration.ZERO, policy, policy, policy, policy, policy, policy))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -131,7 +133,7 @@ class RateLimitServiceTests {
 
     private static RateLimitProperties properties(long maximumBuckets) {
         return new RateLimitProperties(maximumBuckets, Duration.ofMinutes(15), new Policy(10, 10),
-                new Policy(5, 1), new Policy(15, 15), new Policy(20, 20), new Policy(30, 120));
+                new Policy(5, 1), new Policy(15, 15), new Policy(20, 20), new Policy(10, 10), new Policy(30, 120));
     }
 
     private static final class TestTimeMeter implements TimeMeter {

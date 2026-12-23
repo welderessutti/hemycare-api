@@ -224,7 +224,7 @@ data. Do not change foreign-key deletion behavior without approval.
 ### Registration and Email Verification
 
 - Shared JSON POSTs under `/api/auth/register` use `/request-code` (202), `/verify-email` (200) and the base path
-  (201). Exempt only these POSTs from CSRF. Ignore authentication cookies and Bearer tokens on them.
+  (201). Exempt these POSTs from CSRF and ignore authentication cookies and Bearer tokens on them.
 - Serialize verification changes by normalized email before reading mutable state. Check `app_user` on every request
   and completion. Existing accounts receive the same 202, with informational mail only for enabled users.
 - Use six-digit SecureRandom strings, HMAC-SHA256 with independent Base64-encoded 32-byte `HEMYCARE_OTP_SECRET`,
@@ -235,7 +235,19 @@ data. Do not change foreign-key deletion behavior without approval.
   records until 24 hours after expiration, invalidation or consumption.
 - Resolve immutable email from the authorization. Atomically consume it, link the enabled USER and create the
   mandatory Profile. Never auto-login. Apply the reusable 15–72 character policy and local blocklist to new
-  passwords only. Reserve PASSWORD_RESET for existing users.
+  passwords only.
+
+### Password Reset
+
+- Shared JSON POSTs under `/api/auth/reset-password` use `/request-code` (202), `/verify-email` (200) and the base path
+  (204). Exempt these POSTs from CSRF and ignore authentication cookies and Bearer tokens on them.
+- Reuse email verification policies with the purpose PASSWORD_RESET and existing user ID. Return the same 202 to
+  eligible and ineligible email addresses and apply a minimum response duration. Send OTPs only to enabled accounts.
+- Validate account eligibility and authorization ownership. Apply the new-password policy and reject the current
+  password without consuming the authorization. Lock the user before updating the password and locking sessions.
+  Atomically consume the authorization, invalidate the remaining pending reset OTP, and revoke every non-revoked
+  session with PASSWORD_RESET. Preserve account and profile attributes and never auto-login. Send confirmation after
+  commit only.
 
 ### Session Management
 
@@ -305,7 +317,7 @@ data. Do not change foreign-key deletion behavior without approval.
   Use initially full buckets, greedy refill and one token per eligible request.
 - Apply shared IP policies to login (10 capacity, 10/min), registration and verification (15, 15/min) and
   refresh (20, 20/min). Login also consumes an account bucket (5, 1/min) after DTO validation using the normalized
-  email. Reserve 10 capacity and 10/min per IP for future password reset.
+  email. Apply a shared IP policy to the password reset endpoints (10 capacity, 10/min).
 - Apply the general authenticated API policy (30 capacity, 120/min) using the principal UUID after authorization.
   Keep logout unthrottled. Preserve CORS and CSRF, skip internal dispatches and avoid additional database queries.
 - Trust the servlet remote address. Configure trusted reverse-proxy forwarding during deployment.

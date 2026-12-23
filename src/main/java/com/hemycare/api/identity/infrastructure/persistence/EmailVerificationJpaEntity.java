@@ -56,11 +56,11 @@ class EmailVerificationJpaEntity {
     }
 
     PendingOtp toPendingOtp() {
-        return new PendingOtp(id, otpHash.clone(), otpFailedAttempts, otpExpiresAt);
+        return new PendingOtp(id, userId, otpHash.clone(), otpFailedAttempts, otpExpiresAt);
     }
 
     Authorization toAuthorization() {
-        return new Authorization(id, authorizationExpiresAt);
+        return new Authorization(id, userId, authorizationExpiresAt);
     }
 
     void invalidate(Instant invalidatedAt) {

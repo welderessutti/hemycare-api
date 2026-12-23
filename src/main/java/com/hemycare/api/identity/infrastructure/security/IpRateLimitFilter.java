@@ -19,14 +19,17 @@ final class IpRateLimitFilter extends OncePerRequestFilter {
     private final RequestMatcher login;
     private final RequestMatcher registration;
     private final RequestMatcher refresh;
+    private final RequestMatcher passwordReset;
 
     IpRateLimitFilter(RateLimitService rateLimitService, SecurityProblemHandler securityProblemHandler,
-                      RequestMatcher login, RequestMatcher registration, RequestMatcher refresh) {
+                      RequestMatcher login, RequestMatcher registration, RequestMatcher refresh,
+                      RequestMatcher passwordReset) {
         this.rateLimitService = rateLimitService;
         this.securityProblemHandler = securityProblemHandler;
         this.login = login;
         this.registration = registration;
         this.refresh = refresh;
+        this.passwordReset = passwordReset;
     }
 
     @Override
@@ -44,6 +47,8 @@ final class IpRateLimitFilter extends OncePerRequestFilter {
             policy = Policy.REGISTRATION_IP;
         } else if (refresh.matches(request)) {
             policy = Policy.REFRESH_IP;
+        } else if (passwordReset.matches(request)) {
+            policy = Policy.PASSWORD_RESET_IP;
         } else {
             filterChain.doFilter(request, response);
             return;

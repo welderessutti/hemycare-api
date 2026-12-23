@@ -19,6 +19,10 @@ interface AuthSessionJpaRepository extends JpaRepository<AuthSessionJpaEntity, U
     List<AuthSessionJpaEntity> lockNonRevokedSessions(UUID userId, ClientType clientType);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from AuthSessionJpaEntity s where s.userId = :userId and s.revokedAt is null order by s.id")
+    List<AuthSessionJpaEntity> lockNonRevokedSessions(UUID userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from AuthSessionJpaEntity s where s.id = :sessionId")
     Optional<AuthSessionJpaEntity> lockById(UUID sessionId);
 }

@@ -4,5 +4,6 @@ public enum RevocationReason {
     LOGOUT,
     REFRESH_TOKEN_REUSE,
     NEW_LOGIN,
-    EXPIRED
+    EXPIRED,
+    PASSWORD_RESET
 }

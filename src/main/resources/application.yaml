@@ -36,6 +36,9 @@ hemycare:
     refresh-ip:
       capacity: 20
       refill-per-minute: 20
+    password-reset-ip:
+      capacity: 10
+      refill-per-minute: 10
     authenticated-user:
       capacity: 30
       refill-per-minute: 120

@@ -7,10 +7,7 @@ import com.hemycare.api.identity.application.port.out.RegistrationMailOutputPort
 import com.hemycare.api.identity.application.port.out.RegistrationOutputPort;
 import com.hemycare.api.identity.application.port.out.UserAccountOutputPort;
 import com.hemycare.api.identity.application.port.out.VerificationCredentialsOutputPort;
-import com.hemycare.api.identity.domain.EmailVerification;
 import com.hemycare.api.identity.domain.EmailVerification.Authorization;
-import com.hemycare.api.identity.domain.EmailVerification.Outcome;
-import com.hemycare.api.identity.domain.EmailVerification.PendingOtp;
 import com.hemycare.api.identity.domain.NewPasswordPolicy;
 import com.hemycare.api.identity.domain.Profile;
 import com.hemycare.api.identity.domain.User;
@@ -18,7 +15,6 @@ import com.hemycare.api.identity.domain.User;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,6 +29,7 @@ public final class RegistrationService implements RegistrationInputPort {
     private final RegistrationMailOutputPort registrationMailOutputPort;
     private final PasswordHashingOutputPort passwordHashingOutputPort;
     private final Clock clock;
+    private final EmailVerificationService emailVerificationService;
 
     public RegistrationService(UserAccountOutputPort userAccountOutputPort, RegistrationOutputPort registrationOutputPort,
                                EmailVerificationOutputPort emailVerificationOutputPort,
@@ -46,6 +43,8 @@ public final class RegistrationService implements RegistrationInputPort {
         this.registrationMailOutputPort = registrationMailOutputPort;
         this.passwordHashingOutputPort = passwordHashingOutputPort;
         this.clock = clock;
+        emailVerificationService = new EmailVerificationService(emailVerificationOutputPort,
+                verificationCredentialsOutputPort, clock);
     }
 
     @Override
@@ -62,42 +61,15 @@ public final class RegistrationService implements RegistrationInputPort {
             }
             return;
         }
-        Instant now = now();
-        List<Instant> recentIssues = emailVerificationOutputPort.issuesAfter(normalizedEmail,
-                now.minus(EmailVerification.ISSUANCE_WINDOW));
-        if (!EmailVerification.canIssue(recentIssues, now)) {
-            return;
-        }
-        String otp = verificationCredentialsOutputPort.generateOtp();
-        byte[] hash = verificationCredentialsOutputPort.hashOtp(normalizedEmail, REGISTRATION, otp);
-        emailVerificationOutputPort.replaceOtp(normalizedEmail, REGISTRATION, null, hash, now,
-                now.plus(EmailVerification.OTP_LIFETIME));
-        registrationMailOutputPort.sendCode(normalizedEmail, otp);
+        emailVerificationService.issue(normalizedEmail, REGISTRATION, null)
+                .ifPresent(otp -> registrationMailOutputPort.sendCode(normalizedEmail, otp));
     }
 
     @Override
     public Optional<String> verifyEmail(String email, String otp) {
         String normalizedEmail = email.strip().toLowerCase(Locale.ROOT);
         emailVerificationOutputPort.lockEmail(normalizedEmail);
-        Optional<PendingOtp> pending = emailVerificationOutputPort.pendingOtp(normalizedEmail, REGISTRATION);
-        if (pending.isEmpty()) {
-            return Optional.empty();
-        }
-        PendingOtp challenge = pending.get();
-        Instant now = now();
-        byte[] candidate = verificationCredentialsOutputPort.hashOtp(normalizedEmail, REGISTRATION, otp);
-        Outcome outcome = challenge.verify(candidate, now);
-        if (outcome == Outcome.FAILED || outcome == Outcome.EXHAUSTED) {
-            emailVerificationOutputPort.recordFailure(challenge.id(), outcome == Outcome.EXHAUSTED ? now : null);
-        }
-        if (outcome != Outcome.VERIFIED) {
-            return Optional.empty();
-        }
-        String token = verificationCredentialsOutputPort.generateAuthorizationToken();
-        emailVerificationOutputPort.authorize(challenge.id(), normalizedEmail, REGISTRATION,
-                verificationCredentialsOutputPort.hashAuthorizationToken(token), now,
-                now.plus(EmailVerification.AUTHORIZATION_LIFETIME));
-        return Optional.of(token);
+        return emailVerificationService.verify(normalizedEmail, REGISTRATION, null, otp);
     }
 
     @Override

@@ -21,7 +21,7 @@ interface UserJpaRepository extends JpaRepository<UserJpaEntity, UUID> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from UserJpaEntity u where u.id = :userId")
-    Optional<UserJpaEntity> lockForLogin(UUID userId);
+    Optional<UserJpaEntity> lockUser(UUID userId);
 
     @Query("select u.role from UserJpaEntity u where u.id = :userId and u.enabled = true")
     Optional<Role> findEnabledRole(UUID userId);

@@ -23,7 +23,7 @@ public final class EmailVerification {
         EXPIRED, FAILED, EXHAUSTED, VERIFIED
     }
 
-    public record PendingOtp(UUID id, byte[] hash, int failedAttempts, Instant expiresAt) {
+    public record PendingOtp(UUID id, UUID userId, byte[] hash, int failedAttempts, Instant expiresAt) {
         public Outcome verify(byte[] candidate, Instant now) {
             if (!now.isBefore(expiresAt)) {
                 return Outcome.EXPIRED;
@@ -35,7 +35,7 @@ public final class EmailVerification {
         }
     }
 
-    public record Authorization(UUID id, Instant expiresAt) {
+    public record Authorization(UUID id, UUID userId, Instant expiresAt) {
         public boolean validAt(Instant now) {
             return now.isBefore(expiresAt);
         }

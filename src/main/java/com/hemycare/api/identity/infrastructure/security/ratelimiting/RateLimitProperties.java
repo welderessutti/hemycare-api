@@ -8,7 +8,7 @@ import java.util.Objects;
 @ConfigurationProperties("hemycare.rate-limit")
 public record RateLimitProperties(long maximumBuckets, Duration expireAfterAccess,
                                   Policy loginIp, Policy loginAccount, Policy registrationIp,
-                                  Policy refreshIp, Policy authenticatedUser) {
+                                  Policy refreshIp, Policy passwordResetIp, Policy authenticatedUser) {
     public RateLimitProperties {
         if (maximumBuckets <= 0 || expireAfterAccess == null || expireAfterAccess.isNegative()
                 || expireAfterAccess.isZero()) {
@@ -18,6 +18,7 @@ public record RateLimitProperties(long maximumBuckets, Duration expireAfterAcces
         Objects.requireNonNull(loginAccount, "Login account rate limit is required");
         Objects.requireNonNull(registrationIp, "Registration IP rate limit is required");
         Objects.requireNonNull(refreshIp, "Refresh IP rate limit is required");
+        Objects.requireNonNull(passwordResetIp, "Password reset IP rate limit is required");
         Objects.requireNonNull(authenticatedUser, "Authenticated user rate limit is required");
     }
 

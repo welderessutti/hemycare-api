@@ -1,6 +1,6 @@
 # Hemycare API
 
-Hemycare is a modular monolith for managing laboratory examination results. The current API implements user registration with email verification, Web authentication, session management and current identity lookup. Flyway defines the examination catalog and record tables. Their business modules and HTTP endpoints are still planned.
+Hemycare is a modular monolith for managing laboratory examination results. The current API implements user registration with email verification, password reset, Web authentication, session management and current identity lookup. Flyway defines the examination catalog and record tables. Their business modules and HTTP endpoints are still planned.
 
 ## Run locally
 
@@ -34,7 +34,7 @@ Startup rejects malformed secrets, incorrect lengths, a noncanonical pepper and 
 
 ### Configure SMTP
 
-Registration sends email through Spring Mail after the database transaction commits. Configure the SMTP provider using the following environment variables.
+Registration and password reset send email through Spring Mail after the database transaction commits. Configure the SMTP provider using the following environment variables.
 
 | Environment variable | Requirement |
 | --- | --- |
@@ -57,7 +57,7 @@ docker compose exec postgres pg_isready -U hemycare -d hemycare
 
 Wait for `pg_isready` to report that PostgreSQL accepts connections before starting the API. The `postgres` service runs `postgres:18` as `hemycare-postgres` on `127.0.0.1:5432`. The database and user are both `hemycare`. The named volume `postgres18_data` mounts at `/var/lib/postgresql`.
 
-The local API listens at `http://localhost:8080`. Check `GET /actuator/health` to verify startup. Other exposed Actuator endpoints require the current `ADMIN` role. A fresh database has no accounts. Users can create accounts through the shared registration endpoints. Password recovery, mobile authentication endpoints and device management are deferred.
+The local API listens at `http://localhost:8080`. Check `GET /actuator/health` to verify startup. Other exposed Actuator endpoints require the current `ADMIN` role. A fresh database has no accounts. Users can create accounts through the shared registration endpoints. Mobile authentication endpoints and device management are deferred.
 
 Outside the local profile, supply the datasource through Spring configuration, for example `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD`. Production API requests must reach Spring as secure requests. Use HTTPS through the origin and trust forwarded headers only from the configured reverse proxy.
 
@@ -65,7 +65,7 @@ Outside the local profile, supply the datasource through Spring configuration, f
 
 Flyway applies [V1](src/main/resources/db/migration/V1__initial_schema.sql) on startup. Hibernate schema generation stays disabled. PostgreSQL generates UUID v7 identifiers for independent business entities. Profiles share the user key, and schema membership uses a composite key. Spring Modulith supplies its own publication IDs. V1 includes the JPA registry table for the default update mode. There are no business event publishers or listeners.
 
-Before the first production deployment, approved schema changes may revise V1. The revised V1 includes versioned sessions and the email verification table. Use a fresh database or migrate existing data separately before startup. Updating the checksum alone leaves the old schema in place. After the first production deployment, leave applied migrations unchanged and add a new versioned migration for each change.
+Before the first production deployment, approved schema changes may revise V1. The revised V1 includes versioned sessions, password reset revocation and the email verification table. Use a fresh database or migrate existing data separately before startup. Updating the checksum alone leaves the old schema in place. After the first production deployment, leave applied migrations unchanged and add a new versioned migration for each change.
 
 ### Recreate a disposable local database
 
@@ -96,6 +96,22 @@ The shared Web and Mobile registration endpoints accept JSON and ignore authenti
 - New passwords require 15–72 characters and pass a local password blocklist. Spaces and special characters are allowed.
 - Invalid input, rejected OTPs and rejected registration return a generic 400 ProblemDetail. Verification responses use `Cache-Control: no-store`.
 - Only OTP and authorization digests are persisted. Verification records are cleaned up periodically after 24 hours following expiration, consumption or invalidation.
+
+## Password reset
+
+The shared Web and Mobile password reset endpoints accept JSON and ignore authentication cookies and Bearer credentials. These three POST endpoints are exempt from CSRF.
+
+| Method | Path | Request | Success |
+| --- | --- | --- | --- |
+| POST | `/api/auth/reset-password/request-code` | `email` | 202, empty body |
+| POST | `/api/auth/reset-password/verify-email` | `email`, six-digit string `otp` | 200 with `authorizationToken` |
+| POST | `/api/auth/reset-password` | `authorizationToken`, `password` | 204, empty body |
+
+- Eligible enabled accounts receive an OTP subject to the shared per-email issuance limits. Every valid code request returns the same 202 and has a minimum response duration of 100 ms. Disabled and unknown accounts receive no email. Performance review pending for the 100 ms duration under representative load.
+- OTPs and authorizations share registration's expiration, attempt, resend, digest storage and cleanup policies. Password reset credentials are bound to the existing user and isolated from registration credentials.
+- Password reset applies the existing new-password policy and rejects the current password without consuming the authorization. Invalid credentials and rejected passwords return a generic 400 ProblemDetail. Verification responses use `Cache-Control: no-store`.
+- A successful reset changes the password and updates `app_user.updated_at`, consumes the authorization, invalidates the pending reset OTP and revokes every non-revoked session with reason `PASSWORD_RESET` in one transaction. It preserves account and profile attributes and creates no session. A confirmation email is scheduled only after commit.
+- Email delivery failures are logged without rolling back the transaction. The user must authenticate again with the new password.
 
 ## Web authentication
 
@@ -138,7 +154,7 @@ Cookies are host-only, HttpOnly, SameSite=Lax and Secure in production. The loca
 
 The following workflow is planned for the Angular client. This repository implements the backend only.
 
-1. Send credentials and the CSRF header only to the trusted API. Fetch the masked token before the first write, including login (registration is exempt). Keep it in memory and send it as `X-XSRF-TOKEN`. Fetch a new token after login or logout. Refresh preserves it.
+1. Send credentials and the CSRF header only to the trusted API. Fetch the masked token before the first write, including login (registration and password reset are exempt). Keep it in memory and send it as `X-XSRF-TOKEN`. Fetch a new token after login or logout. Refresh preserves it.
 2. Initialize with `GET /api/auth/me`. On an eligible protected-request 401, refresh once and retry once. Never refresh recursively or on network errors, server errors, CSRF failures or permission denials.
 3. Coordinate refreshes with RxJS single flight within each tab and Web Locks across tabs. Recheck authentication after locking. A lost rotation response or rejected refresh may require a new login.
 
@@ -152,9 +168,10 @@ Policies are configurable under `hemycare.rate-limit` in [application.yaml](src/
 | Login | Normalized email | 5 | 1 |
 | Registration and verification | IP | 15 | 15 |
 | Refresh | IP | 20 | 20 |
+| Password reset | IP | 10 | 10 |
 | Authenticated API requests | User UUID | 30 | 120 |
 
-Login is subject to both limits. The registration endpoints share one IP limit, and authenticated API requests share one user limit after authorization. Logout remains available independently of the limits. Rejected requests return 429 ProblemDetail with a whole-second `Retry-After` header and `Cache-Control: no-store`. Trusted Web origins can read `Retry-After` through CORS.
+Login is subject to both limits. The registration endpoints and the password reset endpoints each share their own IP limit, and authenticated API requests share one user limit after authorization. Logout remains available independently of the limits. Rejected requests return 429 ProblemDetail with a whole-second `Retry-After` header and `Cache-Control: no-store`. Trusted Web origins can read `Retry-After` through CORS.
 
 The Caffeine cache holds up to 20,000 buckets across the policies and expires entries after 15 minutes of inactivity. Eviction and restarts can reset counters. All limits are local to the API process. The IP comes from the servlet remote address, with trusted reverse-proxy configuration deferred to deployment. Database-backed OTP and session rules continue to apply.
 
@@ -178,7 +195,7 @@ The transaction decorator uses read-only lookups and `READ_COMMITTED` writes. JP
 ./gradlew test --tests 'com.hemycare.api.identity.*' --tests 'com.hemycare.api.ArchitectureTests'
 
 # PostgreSQL integration and context tests
-./gradlew test --tests '*WebAuthenticationIntegrationTests' --tests '*HemycareApiApplicationTests' --tests '*RegistrationIntegrationTests'
+./gradlew test --tests '*WebAuthenticationIntegrationTests' --tests '*HemycareApiApplicationTests' --tests '*RegistrationIntegrationTests' --tests '*PasswordResetIntegrationTests'
 
 # Complete suite and executable JAR
 ./gradlew clean test bootJar

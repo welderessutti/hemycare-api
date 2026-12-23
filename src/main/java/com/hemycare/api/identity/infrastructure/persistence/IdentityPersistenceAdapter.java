@@ -44,8 +44,13 @@ class IdentityPersistenceAdapter implements UserAccountOutputPort, AuthSessionOu
     }
 
     @Override
-    public Optional<User> lockForLogin(UUID userId) {
-        return users.lockForLogin(userId).map(UserJpaEntity::toDomain);
+    public Optional<User> lockUser(UUID userId) {
+        return users.lockUser(userId).map(UserJpaEntity::toDomain);
+    }
+
+    @Override
+    public void updatePassword(User user, Instant updatedAt) {
+        users.getReferenceById(user.id()).updatePassword(user, updatedAt);
     }
 
     @Override
@@ -83,6 +88,11 @@ class IdentityPersistenceAdapter implements UserAccountOutputPort, AuthSessionOu
     @Override
     public List<AuthSession> lockNonRevokedSessions(UUID userId, ClientType clientType) {
         return sessions.lockNonRevokedSessions(userId, clientType).stream().map(AuthSessionJpaEntity::toDomain).toList();
+    }
+
+    @Override
+    public List<AuthSession> lockNonRevokedSessions(UUID userId) {
+        return sessions.lockNonRevokedSessions(userId).stream().map(AuthSessionJpaEntity::toDomain).toList();
     }
 
     @Override

@@ -6,7 +6,7 @@ import java.util.UUID;
 public final class User {
     private final UUID id;
     private final String email;
-    private final String passwordHash;
+    private String passwordHash;
     private final Role role;
     private final boolean enabled;
 
@@ -27,6 +27,13 @@ public final class User {
         this.passwordHash = passwordHash;
         this.role = Role.USER;
         this.enabled = true;
+    }
+
+    public void changePasswordHash(String passwordHash) {
+        if (id == null || passwordHash == null || passwordHash.isBlank()) {
+            throw new IllegalArgumentException("Invalid password change");
+        }
+        this.passwordHash = passwordHash;
     }
 
     public UUID id() {
