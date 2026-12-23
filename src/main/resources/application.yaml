@@ -21,6 +21,24 @@ spring:
       enabled: true
 
 hemycare:
+  rate-limit:
+    maximum-buckets: 20000
+    expire-after-access: 15m
+    login-ip:
+      capacity: 10
+      refill-per-minute: 10
+    login-account:
+      capacity: 5
+      refill-per-minute: 1
+    registration-ip:
+      capacity: 15
+      refill-per-minute: 15
+    refresh-ip:
+      capacity: 20
+      refill-per-minute: 20
+    authenticated-user:
+      capacity: 30
+      refill-per-minute: 120
   registration:
     otp-secret: ${HEMYCARE_OTP_SECRET}
     sender: ${HEMYCARE_MAIL_FROM}

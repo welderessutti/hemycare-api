@@ -142,6 +142,22 @@ The following workflow is planned for the Angular client. This repository implem
 2. Initialize with `GET /api/auth/me`. On an eligible protected-request 401, refresh once and retry once. Never refresh recursively or on network errors, server errors, CSRF failures or permission denials.
 3. Coordinate refreshes with RxJS single flight within each tab and Web Locks across tabs. Recheck authentication after locking. A lost rotation response or rejected refresh may require a new login.
 
+## Rate limiting
+
+Policies are configurable under `hemycare.rate-limit` in [application.yaml](src/main/resources/application.yaml). Bucket4j uses initially full token buckets with greedy refill.
+
+| Operation | Identifier | Capacity | Refill per minute |
+| --- | --- | ---: | ---: |
+| Login | IP | 10 | 10 |
+| Login | Normalized email | 5 | 1 |
+| Registration and verification | IP | 15 | 15 |
+| Refresh | IP | 20 | 20 |
+| Authenticated API requests | User UUID | 30 | 120 |
+
+Login is subject to both limits. The registration endpoints share one IP limit, and authenticated API requests share one user limit after authorization. Logout remains available independently of the limits. Rejected requests return 429 ProblemDetail with a whole-second `Retry-After` header and `Cache-Control: no-store`. Trusted Web origins can read `Retry-After` through CORS.
+
+The Caffeine cache holds up to 20,000 buckets across the policies and expires entries after 15 minutes of inactivity. Eviction and restarts can reset counters. All limits are local to the API process. The IP comes from the servlet remote address, with trusted reverse-proxy configuration deferred to deployment. Database-backed OTP and session rules continue to apply.
+
 ## Architecture and verification
 
 The build uses Spring Boot 4.1.2, Spring Security 7.1.2, Spring Data JPA 4.1.2, Hibernate 7.4.13.Final, Spring Modulith 2.1.1, Flyway 12.4.0, Password4j 1.8.4, SpringDoc 3.2.0, Jakarta Validation and Actuator. [Gradle](build.gradle.kts) controls dependency versions.
@@ -158,7 +174,7 @@ The implemented `com.hemycare.api.identity` module follows hexagonal architectur
 The transaction decorator uses read-only lookups and `READ_COMMITTED` writes. JPA entities map domain state separately and reuse managed entities for updates.
 
 ```bash
-# Unit tests and Spring Modulith / ArchUnit checks without Docker
+# Unit, web-layer and Spring Modulith / ArchUnit tests without Docker
 ./gradlew test --tests 'com.hemycare.api.identity.*' --tests 'com.hemycare.api.ArchitectureTests'
 
 # PostgreSQL integration and context tests

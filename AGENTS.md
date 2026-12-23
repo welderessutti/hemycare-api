@@ -299,6 +299,21 @@ data. Do not change foreign-key deletion behavior without approval.
   Use generic authentication failures. Return `404`/`405` when routing is reached; security may reject earlier. Never
   redirect API errors to HTML.
 
+### Rate Limiting
+
+- Keep Bucket4j and Caffeine in Identity Infrastructure. Configure validated policies under `hemycare.rate-limit`.
+  Use initially full buckets, greedy refill and one token per eligible request.
+- Apply shared IP policies to login (10 capacity, 10/min), registration and verification (15, 15/min) and
+  refresh (20, 20/min). Login also consumes an account bucket (5, 1/min) after DTO validation using the normalized
+  email. Reserve 10 capacity and 10/min per IP for future password reset.
+- Apply the general authenticated API policy (30 capacity, 120/min) using the principal UUID after authorization.
+  Keep logout unthrottled. Preserve CORS and CSRF, skip internal dispatches and avoid additional database queries.
+- Trust the servlet remote address. Configure trusted reverse-proxy forwarding during deployment.
+  Bound all buckets in one Caffeine cache (20,000 entries, 15 minutes of inactivity). Expiration, capacity
+  eviction and application restarts can reset counters.
+- Return generic 429 ProblemDetail responses with a whole-second `Retry-After` and `Cache-Control: no-store`.
+  Preserve persistent session and OTP rules.
+
 ### Data Protection
 
 Protect authentication, verification, and reset tokens. Never hardcode credentials, commit `.env` files, or disable

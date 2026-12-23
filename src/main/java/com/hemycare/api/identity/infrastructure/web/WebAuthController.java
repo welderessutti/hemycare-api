@@ -12,6 +12,8 @@ import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.domain.SessionClient;
 import com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.AuthenticatedUser;
 import com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter;
+import com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService;
+import com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService.Policy;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -19,6 +21,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +35,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import static com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.WEB_AUTH_PATH;
@@ -41,12 +45,15 @@ class WebAuthController {
     private final AuthenticationInputPort authentication;
     private final WebAuthenticationAdapter webAuthentication;
     private final CsrfTokenRepository csrfTokens;
+    private final RateLimitService rateLimitService;
 
     WebAuthController(AuthenticationInputPort authentication,
-                                WebAuthenticationAdapter webAuthentication, CsrfTokenRepository csrfTokens) {
+                      WebAuthenticationAdapter webAuthentication, CsrfTokenRepository csrfTokens,
+                      RateLimitService rateLimitService) {
         this.authentication = authentication;
         this.webAuthentication = webAuthentication;
         this.csrfTokens = csrfTokens;
+        this.rateLimitService = rateLimitService;
     }
 
     @PostMapping(path = WEB_AUTH_PATH + "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -55,6 +62,13 @@ class WebAuthController {
         // Handle validation locally so rejected credentials cannot appear in exception diagnostics.
         if (validation.hasErrors()) {
             return ResponseEntity.badRequest().body(AuthProblem.INVALID_REQUEST.body());
+        }
+        OptionalLong retryAfter = rateLimitService.consume(Policy.LOGIN_ACCOUNT, body.email());
+        if (retryAfter.isPresent()) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter.getAsLong()))
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .body(AuthProblem.RATE_LIMIT.body());
         }
         SessionClient client = WebSessionClientMapper.fromUserAgent(request.getHeader("User-Agent"));
         LoginResult result = authentication.login(new LoginCommand(body.email(), body.password()), client);

@@ -5,6 +5,7 @@ import com.hemycare.api.WebAuthenticationIntegrationTests.TestClock;
 import com.hemycare.api.identity.application.port.in.RegistrationInputPort;
 import com.hemycare.api.identity.application.port.in.RegistrationInputPort.RegistrationCommand;
 import com.hemycare.api.identity.application.port.out.EmailVerificationOutputPort;
+import com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitTestConfiguration;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -59,11 +61,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource("classpath:smtp-test.properties")
 @SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, ClockConfiguration.class, RegistrationIntegrationTests.MailConfiguration.class})
+@Import({TestcontainersConfiguration.class, ClockConfiguration.class, RegistrationIntegrationTests.MailConfiguration.class,
+        RateLimitTestConfiguration.class})
 class RegistrationIntegrationTests {
     private static final String REGISTER = "/api/auth/register";
     private static final Instant START = Instant.parse("2030-01-01T00:00:00Z");
     private static final String PASSWORD = "a quiet sunrise at sea!";
+    private static final AtomicInteger NEXT_IP = new AtomicInteger();
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private final MockMvc mockMvc;
     private final JdbcTemplate jdbcTemplate;
@@ -71,6 +75,7 @@ class RegistrationIntegrationTests {
     private final TestClock testClock;
     private final TestMailSender testMailSender;
     private final String email = UUID.randomUUID() + "@example.org";
+    private String remoteAddress;
 
     @Autowired
     RegistrationIntegrationTests(MockMvc mockMvc, JdbcTemplate jdbcTemplate, RegistrationInputPort registrationInputPort,
@@ -85,8 +90,34 @@ class RegistrationIntegrationTests {
     @BeforeEach
     void reset() {
         testClock.set(START);
+        remoteAddress = "192.0.2." + NEXT_IP.incrementAndGet();
         testMailSender.messages.clear();
         testMailSender.fail = false;
+    }
+
+    @Test
+    void sharesRegistrationAndVerificationIpLimitWithoutChangingPersistentRules() throws Exception {
+        mockMvc.perform(request("/request-code", Map.of("email", email))).andExpect(status().isAccepted());
+        String otp = takeCode();
+        for (int attempt = 0; attempt < 7; attempt++) {
+            mockMvc.perform(request("/verify-email", Map.of("email", email, "otp", "invalid")))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(request("", Map.of("password", PASSWORD))).andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(request("/verify-email", Map.of("email", email, "otp", otp)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("urn:hemycare:problem:rate-limit-exceeded"))
+                .andExpect(header().string("Retry-After", "4"))
+                .andExpect(header().string("Cache-Control", containsString("no-store")));
+        assertThat(jdbcTemplate.queryForObject("select otp_failed_attempts from email_verification where email = ?",
+                Integer.class, email)).isZero();
+        mockMvc.perform(request("/verify-email", Map.of("email", email, "otp", otp))
+                        .with(servletRequest -> {
+                            servletRequest.setRemoteAddr("198.51.100.1");
+                            return servletRequest;
+                        }))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -320,7 +351,11 @@ class RegistrationIntegrationTests {
 
     private MockHttpServletRequestBuilder request(String suffix, Map<String, String> body) {
         return post(REGISTER + suffix).secure(true).contentType(MediaType.APPLICATION_JSON)
-                .content(jsonMapper.writeValueAsString(body));
+                .content(jsonMapper.writeValueAsString(body))
+                .with(servletRequest -> {
+                    servletRequest.setRemoteAddr(remoteAddress);
+                    return servletRequest;
+                });
     }
 
     private int userCount() {

@@ -6,6 +6,7 @@ import com.hemycare.api.identity.application.port.in.AuthenticationInputPort;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.infrastructure.config.AuthenticationProperties;
 import com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.AuthenticatedUser;
+import com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitService;
 import com.hemycare.api.identity.infrastructure.web.AuthProblem;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
@@ -28,6 +29,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
@@ -74,7 +76,8 @@ class WebSecurityConfiguration {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, CookieCsrfTokenRepository csrfTokens,
                                             AuthenticationProperties properties, WebAuthenticationAdapter webAuthentication,
-                                            AuthenticationManager jwtAuthenticationManager) throws Exception {
+                                            AuthenticationManager jwtAuthenticationManager,
+                                            RateLimitService rateLimitService) throws Exception {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
         PathPatternRequestMatcher api = paths.matcher("/api/**");
         OrRequestMatcher registration = new OrRequestMatcher(
@@ -82,11 +85,13 @@ class WebSecurityConfiguration {
                 paths.matcher(HttpMethod.POST, "/api/auth/register/verify-email"),
                 paths.matcher(HttpMethod.POST, "/api/auth/register")
         );
+        PathPatternRequestMatcher login = paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/login");
+        PathPatternRequestMatcher refresh = paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/refresh");
         OrRequestMatcher publicAuth = new OrRequestMatcher(
                 registration,
                 paths.matcher(HttpMethod.GET, WEB_AUTH_PATH + "/csrf"),
-                paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/login"),
-                paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/refresh"),
+                login,
+                refresh,
                 paths.matcher(HttpMethod.POST, WEB_AUTH_PATH + "/logout")
         );
         SecurityProblemHandler problems = new SecurityProblemHandler();
@@ -100,6 +105,10 @@ class WebSecurityConfiguration {
         return http
                 .addFilter(corsFilter(properties, problems))
                 .addFilter(jwtFilter)
+                .addFilterAfter(new IpRateLimitFilter(rateLimitService, problems, login, registration, refresh),
+                        AuthorizationFilter.class)
+                .addFilterAfter(new AuthenticatedUserRateLimitFilter(rateLimitService, problems, api, publicAuth),
+                        IpRateLimitFilter.class)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).ignoringRequestMatchers(registration))
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(problems).accessDeniedHandler(problems))
@@ -122,6 +131,7 @@ class WebSecurityConfiguration {
         cors.setAllowCredentials(true);
         cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "OPTIONS"));
         cors.setAllowedHeaders(List.of(HttpHeaders.CONTENT_TYPE, CSRF_HEADER));
+        cors.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
         cors.setMaxAge(600L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

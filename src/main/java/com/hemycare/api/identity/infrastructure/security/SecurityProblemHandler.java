@@ -40,4 +40,10 @@ final class SecurityProblemHandler implements AuthenticationEntryPoint, AccessDe
         response.setStatusCode(HttpStatusCode.valueOf(problem.getStatus()));
         json.write(problem, MediaType.APPLICATION_PROBLEM_JSON, response);
     }
+
+    void rateLimitExceeded(HttpServletResponse response, long retryAfterSeconds) throws IOException {
+        response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        write(new ServletServerHttpResponse(response), AuthProblem.RATE_LIMIT);
+    }
 }

@@ -10,6 +10,7 @@ import com.hemycare.api.identity.domain.DeviceType;
 import com.hemycare.api.identity.domain.Role;
 import com.hemycare.api.identity.domain.SessionClient;
 import com.hemycare.api.identity.infrastructure.security.WebAuthenticationAdapter.AuthenticatedUser;
+import com.hemycare.api.identity.infrastructure.security.ratelimiting.RateLimitTestConfiguration;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.servlet.http.Cookie;
 import org.hibernate.SessionFactory;
@@ -68,6 +69,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -90,7 +92,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.hibernate.ddl-auto=validate"
 })
 @AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, WebAuthenticationIntegrationTests.ClockConfiguration.class})
+@Import({TestcontainersConfiguration.class, WebAuthenticationIntegrationTests.ClockConfiguration.class,
+        RateLimitTestConfiguration.class})
 class WebAuthenticationIntegrationTests {
     private static final String WEB_AUTH = "/api/web/auth";
     private static final String ME = "/api/auth/me";
@@ -102,6 +105,7 @@ class WebAuthenticationIntegrationTests {
     private static final String ACCESS_AUDIENCE = "hemycare-api";
     private static final String PASSWORD = "fixture-password";
     private static final Instant START = Instant.parse("2030-01-01T00:00:00Z");
+    private static final AtomicInteger NEXT_IP = new AtomicInteger();
 
     private final MockMvc mvc;
     private final JdbcTemplate jdbc;
@@ -113,6 +117,7 @@ class WebAuthenticationIntegrationTests {
     private final PlatformTransactionManager transactionManager;
     private final TestClock clock;
     private final JsonMapper json = JsonMapper.builder().build();
+    private String remoteAddress;
 
     @Autowired
     WebAuthenticationIntegrationTests(MockMvc mvc, JdbcTemplate jdbc, PasswordEncoder passwordEncoder,
@@ -133,6 +138,119 @@ class WebAuthenticationIntegrationTests {
     @BeforeEach
     void resetTime() {
         clock.set(START);
+        remoteAddress = "192.0.2." + NEXT_IP.incrementAndGet();
+    }
+
+    @Test
+    void rateLimitsLoginByNormalizedAccountBeforeCredentialLookup(@Autowired EntityManagerFactory factory)
+            throws Exception {
+        UserFixture user = user("USER", true, false);
+        CsrfProof csrf = acquireCsrf();
+        for (int attempt = 0; attempt < 5; attempt++) {
+            mvc.perform(loginRequest(user.email(), "incorrect", csrf)).andExpect(status().isUnauthorized());
+        }
+        Statistics statistics = factory.unwrap(SessionFactory.class).getStatistics();
+        boolean enabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        try {
+            long before = statistics.getPrepareStatementCount();
+            mvc.perform(loginRequest(user.email().toUpperCase(java.util.Locale.ROOT), PASSWORD, csrf)
+                            .with(request -> {
+                                request.setRemoteAddr("198.51.100.1");
+                                return request;
+                            }))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type").value("urn:hemycare:problem:rate-limit-exceeded"))
+                    .andExpect(header().string(HttpHeaders.RETRY_AFTER, "60"))
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                    .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+            assertThat(statistics.getPrepareStatementCount() - before).isZero();
+        } finally {
+            statistics.setStatisticsEnabled(enabled);
+        }
+        login(user("USER", true, false));
+    }
+
+    @Test
+    void rateLimitsLoginByRemoteAddressAfterCorsAndCsrf() throws Exception {
+        CsrfProof csrf = acquireCsrf();
+        for (int attempt = 0; attempt < 10; attempt++) {
+            mvc.perform(loginRequest("invalid", PASSWORD, csrf)
+                            .header("X-Forwarded-For", "198.51.100." + (attempt + 1)))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(loginRequest("valid@example.org", PASSWORD, csrf))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "6"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.RETRY_AFTER));
+        mvc.perform(options(WEB_AUTH + "/login").secure(true)
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                        .with(request -> {
+                            request.setRemoteAddr(remoteAddress);
+                            return request;
+                        }))
+                .andExpect(status().isOk());
+        mvc.perform(post(WEB_AUTH + "/login").secure(true)
+                        .with(request -> {
+                            request.setRemoteAddr(remoteAddress);
+                            return request;
+                        }))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value("urn:hemycare:problem:invalid-csrf-token"));
+        mvc.perform(loginRequest("valid@example.org", PASSWORD, csrf)
+                        .with(request -> {
+                            request.setRemoteAddr("198.51.100.2");
+                            return request;
+                        }))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rateLimitsRefreshWithoutBlockingLogout() throws Exception {
+        UserFixture user = user("USER", true, false);
+        WebCookies cookies = login(user);
+        CsrfProof csrf = acquireCsrf();
+        for (int attempt = 0; attempt < 20; attempt++) {
+            mvc.perform(refreshRequest(csrf)).andExpect(status().isUnauthorized());
+        }
+        mvc.perform(refreshRequest(csrf, cookies.refresh()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "3"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        assertThat(version(sessionId(cookies))).isZero();
+        mvc.perform(logoutRequest(csrf, cookies.refresh())).andExpect(status().isNoContent());
+        assertThat(revokedAt(sessionId(cookies))).isNotNull();
+    }
+
+    @Test
+    void rateLimitsAuthenticatedRequestsByUserWithoutExtraDatabaseQueries(@Autowired EntityManagerFactory factory)
+            throws Exception {
+        WebCookies cookies = login(user("USER", true, false));
+        for (int attempt = 0; attempt < 30; attempt++) {
+            mvc.perform(get(ME).secure(true).cookie(cookies.access())).andExpect(status().isOk());
+        }
+        Statistics statistics = factory.unwrap(SessionFactory.class).getStatistics();
+        boolean enabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        try {
+            long before = statistics.getPrepareStatementCount();
+            mvc.perform(get(ME).secure(true).header(HttpHeaders.AUTHORIZATION, "Bearer " + cookies.access().getValue()))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(header().string(HttpHeaders.RETRY_AFTER, "1"))
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")));
+            assertThat(statistics.getPrepareStatementCount() - before).isOne();
+        } finally {
+            statistics.setStatisticsEnabled(enabled);
+        }
+        mvc.perform(get(ME).secure(true)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/actuator/info").secure(true).cookie(cookies.access())).andExpect(status().isForbidden());
+        WebCookies other = login(user("USER", true, false));
+        mvc.perform(get(ME).secure(true).cookie(other.access())).andExpect(status().isOk());
+        CsrfProof csrf = acquireCsrf();
+        mvc.perform(refreshRequest(csrf, cookies.refresh())).andExpect(status().isNoContent());
     }
 
     @Test
@@ -804,7 +922,11 @@ class WebAuthenticationIntegrationTests {
 
     private MockHttpServletRequestBuilder postWithCsrf(String path, CsrfProof proof, Cookie... cookies) {
         MockHttpServletRequestBuilder request = post(WEB_AUTH + path).secure(true).header(HttpHeaders.ORIGIN, ORIGIN)
-                .header(proof.header(), proof.token()).cookie(proof.cookie());
+                .header(proof.header(), proof.token()).cookie(proof.cookie())
+                .with(servletRequest -> {
+                    servletRequest.setRemoteAddr(remoteAddress);
+                    return servletRequest;
+                });
         if (cookies.length > 0) {
             request.cookie(cookies);
         }
